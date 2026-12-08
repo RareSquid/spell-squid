@@ -7,7 +7,7 @@
  * Gmail's own model stays in sync.
  * ------------------------------------------------------------------------ */
 
-import { api, loadSettings, loadChecker } from './api.js';
+import { api, loadSettings, loadChecker, saveError } from './api.js';
 import { Overlay } from './overlay.js';
 import { EditorSession, ignoreKey } from './session.js';
 
@@ -33,22 +33,25 @@ let observer = null;
 
 async function boot() {
   if (document.documentElement.getAttribute(RUN_FLAG) === '1') return;
+  // Set before the first await: "never injected" and "injected then failed"
+  // must be distinguishable from the page console.
   document.documentElement.setAttribute(RUN_FLAG, '1');
 
-  state.settings = await loadSettings();
-  state.overlay.attachSessions(state.byId);
-  state.overlay.onActivate = handleCardAction;
-
   try {
-    state.checker = await loadChecker(state.settings.personal);
-  } catch (error) {
-    console.warn('[spell-squid] dictionary failed to load:', error);
-    return;
-  }
+    state.settings = await loadSettings();
+    state.overlay.attachSessions(state.byId);
+    state.overlay.onActivate = handleCardAction;
 
-  applySettings({ initial: true });
-  watch();
-  globalThis.__spellSquid = { state, scan, applySettings };
+    state.checker = await loadChecker(state.settings.personal);
+
+    applySettings({ initial: true });
+    watch();
+    globalThis.__spellSquid = { state, scan, applySettings };
+    document.documentElement.setAttribute('data-spell-squid-ready', '1');
+  } catch (error) {
+    console.warn('[spell-squid] failed to start:', error);
+    await saveError(error);
+  }
 }
 
 function applySettings({ initial = false } = {}) {

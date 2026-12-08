@@ -5,8 +5,13 @@
  *   node scripts/build.mjs --watch   rebuild content.js on change
  *
  * dist/ is what you point Firefox at (about:debugging → Load Temporary
- * Add-on → dist/manifest.json). The manifest version is taken from
- * package.json, so the version string has exactly one place to be edited.
+ * Add-on → dist/manifest.json). It is the ONLY loadable folder in the repo:
+ * the manifest template is src/manifest.base.json precisely so that pointing
+ * Firefox at src/ fails loudly ("manifest.json not found") instead of loading
+ * an extension whose content script does not exist.
+ *
+ * The manifest version is taken from package.json, so the version string has
+ * exactly one place to be edited.
  */
 import { build, context } from 'esbuild';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -29,6 +34,9 @@ const common = {
   legalComments: 'none',
   logLevel: 'info',
   sourcemap: watch ? 'inline' : false,
+  // The dictionary travels inside the bundle: no runtime fetch, so no page CSP
+  // or web_accessible_resources entry can stop the checker from loading.
+  loader: { '.aff': 'text', '.dic': 'text', '.txt': 'text' },
 };
 
 const entries = [
@@ -37,12 +45,15 @@ const entries = [
 ];
 
 async function copyStatic() {
-  const manifest = JSON.parse(await readFile(join(root, 'src/manifest.json'), 'utf8'));
+  const manifest = JSON.parse(await readFile(join(root, 'src/manifest.base.json'), 'utf8'));
   manifest.version = pkg.version;
   await writeFile(join(dist, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   await cp(join(root, 'src/popup/popup.html'), join(dist, 'popup/popup.html'));
   await cp(join(root, 'src/popup/popup.css'), join(dist, 'popup/popup.css'));
-  await cp(join(root, 'dict'), join(dist, 'dict'), { recursive: true });
+  // The dictionary itself is compiled into content.js; only its licence notice
+  // ships as a separate file, because the BSD-style notice must travel with it.
+  await mkdir(join(dist, 'dict'), { recursive: true });
+  await cp(join(root, 'dict/README_en_AU.txt'), join(dist, 'dict/README_en_AU.txt'));
   await cp(join(root, 'assets'), join(dist, 'assets'), { recursive: true });
   await cp(join(root, 'icons'), join(dist, 'icons'), { recursive: true });
 }

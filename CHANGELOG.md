@@ -14,6 +14,30 @@ carry no release date or compare links until they do.
 
 - Nothing yet.
 
+## [0.1.1] — fix: the extension loaded but never ran
+
+### Fixed
+
+- **Loading `src/` silently produced a dead extension.** The manifest named
+  `content.js`, which only exists in `dist/`; Firefox listed the add-on as
+  installed and injected nothing. The manifest template is now
+  `src/manifest.base.json`, so `src/` has no loadable manifest and pointing
+  Firefox at it fails loudly instead of quietly.
+- **The dictionary is bundled into `content.js` instead of fetched at runtime.**
+  A content-script `fetch` of an extension URL is one more thing a host page's
+  CSP or a `web_accessible_resources` change can break; a bundled string cannot
+  fail at runtime. `dist/content.js` is now 676 KB (was 77 KB).
+- **Startup failures are visible.** A failed boot writes `lastError` to storage
+  and the popup shows it in the attention colour, instead of the only trace
+  being a `console.warn` in the page console.
+- The content script sets `data-spell-squid-ready="1"` once watching is live, so
+  "injected but stalled" is distinguishable from "working" without a debugger.
+
+### Added
+
+- `npm run firefox` — builds and launches Firefox with the add-on preloaded via
+  `web-ext run` (throwaway profile: good for a smoke test, no Gmail session).
+
 ## [0.1.0] — initial work, not tagged
 
 ### Added

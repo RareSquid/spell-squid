@@ -53,6 +53,13 @@ function renderStatus(stats) {
   status.textContent = `${stats.host || 'this page'} · ${issues} in ${stats.words} words · ${stamp}`;
 }
 
+function renderError(error) {
+  if (!error?.message) return;
+  const status = $('status');
+  status.textContent = `Error: ${error.message}`;
+  status.classList.add('is-error');
+}
+
 async function main() {
   const settings = await load();
 
@@ -61,6 +68,7 @@ async function main() {
   $('suppress').checked = settings.suppressNative !== false;
   renderWords(Array.isArray(settings.personal) ? settings.personal : []);
   renderStatus(settings.stats);
+  renderError(settings.lastError);
 
   $('enabled').addEventListener('change', (event) => {
     api.storage.local.set({ enabled: event.target.checked });
@@ -91,6 +99,7 @@ async function main() {
     if (changes.stats) renderStatus(changes.stats.newValue);
     if (changes.enabled) $('enabled').checked = changes.enabled.newValue !== false;
     if (changes.suppressNative) $('suppress').checked = changes.suppressNative.newValue !== false;
+    if (changes.lastError) renderError(changes.lastError.newValue);
   });
 }
 

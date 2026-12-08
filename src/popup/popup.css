@@ -19,6 +19,7 @@
   --muted: #98A1AC;
   --primary: #86D4DD;
   --primary-hover: #97DAE2;
+  --secondary: #FFA0C4;
   --edge: #3D434C;
   --edge-well: #343B44;
 }
@@ -196,3 +197,4 @@ html, body {
   font-size: 11px;
   color: var(--muted);
 }
+.status.is-error { color: var(--secondary); }

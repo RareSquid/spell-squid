@@ -12,19 +12,28 @@ by `test/fixtures/gmail-compose.html` from its current compose DOM; the manual
 checklist under [Verification](#verification) is the step that has not been done.
 Treat "works in Gmail" as *strongly indicated, not proven*, until you run it.
 
+0.1.1 exists because of exactly one bug report: the add-on was loaded from
+`src/` instead of `dist/`, Firefox listed it as installed, and it injected
+nothing on any page. See [Troubleshooting](#troubleshooting) — the load folder is
+the first thing to check, always.
+
 ```
 npm install
 npm run build          # → dist/
 ```
 
 Then in Firefox: `about:debugging` → **This Firefox** → **Load Temporary Add-on…**
-→ pick `dist/manifest.json`. Temporary add-ons vanish when Firefox restarts; load
-it again after any rebuild.
+→ pick **`dist/manifest.json`** (not the repo root, not `src/`). The card's
+*Location* must read `…/spell-squid/dist/`, and the popup's subtitle must read
+**0.1.1** — if it reads an older version you are looking at a stale load.
+Temporary add-ons vanish when Firefox restarts; after every `npm run build`,
+reload the add-on **and** reload the tab.
 
 - [Screenshots](#screenshots)
 - [What it does](#what-it-does)
 - [Requirements](#requirements)
 - [Build and test](#build-and-test)
+- [Troubleshooting](#troubleshooting)
 - [How it works](#how-it-works)
 - [Source map](#source-map)
 - [Data files](#data-files)
@@ -84,6 +93,7 @@ self-contained.
 | `npm run test:e2e` | Playwright Firefox + Gmail fixture, 12 checks, ~90 s |
 | `npm test` | unit then e2e |
 | `npm run lint` | `web-ext lint` on `dist/` — currently 0 errors, 0 warnings, 0 notices |
+| `npm run firefox` | builds, then launches Firefox with the add-on preloaded (`web-ext run`, throwaway profile — no Gmail session) |
 | `npm run package` | builds and writes `dist/spell_squid_australian_english-<version>.zip` (rename to `.xpi` to install) |
 | `npm run icons` | redraws `icons/icon-*.png` from `scripts/make_icons.py` |
 | `npm run dict` | re-downloads `dict/en_AU.*` from LibreOffice dictionaries |
@@ -91,6 +101,61 @@ self-contained.
 
 Do not run `npm run lint` against the repo root — `web-ext` must see `dist/`,
 otherwise it lints `node_modules`.
+
+## Troubleshooting
+
+Work through these in order. Each one has a single observable answer, which is
+the whole point: "nothing happens" has three different causes and they look
+identical from the compose window.
+
+**1. Is the add-on loaded from `dist/`?** In `about:debugging` → *This Firefox*,
+the Spell Squid card's **Location** must end in `spell-squid/dist/`. If it says
+`spell-squid/src/`, remove it and load `dist/manifest.json`. Firefox will happily
+list an add-on whose content script does not exist.
+
+**2. Did the content script inject?** In the page's console (`Ctrl+Shift+K`):
+
+```js
+document.documentElement.getAttribute('data-spell-squid-run')
+```
+
+- `null` — never injected. Wrong folder (1), the tab was not reloaded after the
+  add-on was loaded, or Firefox restarted and dropped the temporary add-on.
+- `"1"` — injected. Go to 3.
+
+**3. Did it finish starting?** Still in the console:
+
+```js
+document.documentElement.getAttribute('data-spell-squid-ready')
+```
+
+- `"1"` — watching is live; the extension is running on this page.
+- `null` with `run` = `"1"` — boot threw. Open the toolbar popup: a failed start
+  is written to `lastError` and shown as `Error: …` in pink. The same message is
+  in the console as `[spell-squid] failed to start:`.
+
+**4. Did it find the field?** With `ready` = `"1"` and no squiggles:
+
+```js
+document.querySelector('#spell-squid-host')?.shadowRoot.querySelectorAll('.mark').length
+```
+
+`0` means nothing in that field was flagged. Either the text is genuinely correct
+in Australian English, or the field is one we deliberately skip: search boxes
+(`role="searchbox"`, `type=search`, or a `search`/`filter`/`query` hint), inputs
+with `spellcheck="false"` that the site set, `disabled`/`readonly` fields,
+`code`/`pre`, and anything inside `contenteditable="false"` (Gmail's quoted
+signature block). Gmail's compose body and subject line are none of those.
+
+**5. It works elsewhere but not in Gmail.** Reload the Gmail tab after loading
+the add-on — content scripts inject at document load. Then check that the
+compose window is the standard one (a `contenteditable` body); if Gmail ever
+moves compose into an `iframe` or a canvas editor, the scan will not see it and
+that is a known gap in [Known limitations](#known-limitations-and-defects).
+
+Reset a wedged install by removing the add-on in `about:debugging`, reloading
+the tab, and loading `dist/manifest.json` again — there is no state outside
+`browser.storage.local`.
 
 ## How it works
 
@@ -163,9 +228,9 @@ Robustness rules that are load-bearing — do not relax them:
 
 | File | Role |
 |---|---|
-| `src/manifest.json` | MV3 manifest; version is overwritten at build time. `matches: <all_urls>`, `all_frames: true`, `permissions: ["storage"]` only |
+| `src/manifest.base.json` | MV3 manifest template; the build stamps `version` and writes `dist/manifest.json`. Deliberately **not** called `manifest.json`: `dist/` must be the only loadable folder. `matches: <all_urls>`, `all_frames: true`, `permissions: ["storage"]` only |
 | `src/core/checker.js` | The engine: masking, tokenising, verdicts, suggestions, personal dictionary, repeated-word detection. **No DOM** — keep it that way so it stays unit-testable |
-| `src/content/api.js` | `browser`/`chrome` shim, storage defaults, dictionary loading via `runtime.getURL` |
+| `src/content/api.js` | `browser`/`chrome` shim, storage defaults, dictionary imports (bundled as text), `lastError` reporting |
 | `src/content/segmenter.js` | DOM → blocks + offset→`(node, offset)` mapping; the skip rules live here |
 | `src/content/mirror.js` | Measuring inside `<input>`/`<textarea>`; field-range replacement |
 | `src/content/session.js` | One session per editable region: check, measure, paint, replace, remove, native-checkbox suppression |
@@ -185,7 +250,7 @@ Robustness rules that are load-bearing — do not relax them:
 
 | File | What it is |
 |---|---|
-| `dict/en_AU.aff`, `dict/en_AU.dic` | SCOWL en_AU from LibreOffice dictionaries (49,823 entries, 554 KB). Committed — nothing is downloaded at build or run time |
+| `dict/en_AU.aff`, `dict/en_AU.dic` | SCOWL en_AU from LibreOffice dictionaries (49,823 entries, 554 KB). Committed, and **compiled into `dist/content.js` at build time** (esbuild `text` loader) so the running extension never fetches them — editing a dictionary file needs `npm run build` and an add-on reload |
 | `dict/README_en_AU.txt` | The copyright and permission notice that must ship with the above |
 | `dict/supplement.txt` | Extra accepted words (Australian colloquialisms, email/software vocabulary). One word per line, `#` comments |
 | `dict/au-variants.txt` | US→AU pairs, `american australian`, used to lead the suggestion list. A unit test asserts every pair: the AU form is accepted **and** the US form is flagged, so a rotten entry fails the suite |

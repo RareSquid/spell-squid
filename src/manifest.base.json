@@ -45,9 +45,6 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "dict/*.aff",
-        "dict/*.dic",
-        "dict/*.txt",
         "assets/fonts/*.ttf"
       ],
       "matches": ["<all_urls>"]

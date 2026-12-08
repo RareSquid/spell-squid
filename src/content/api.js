@@ -2,6 +2,12 @@
  * same bundle can be exercised in the E2E harness and in Chromium builds. */
 export const api = globalThis.browser?.runtime?.id ? globalThis.browser : globalThis.chrome;
 
+import aff from '../../dict/en_AU.aff';
+import dic from '../../dict/en_AU.dic';
+import supplement from '../../dict/supplement.txt';
+import variants from '../../dict/au-variants.txt';
+import { SpellSquid } from '../core/checker.js';
+
 export const DEFAULTS = {
   enabled: true,
   suppressNative: true,
@@ -25,21 +31,26 @@ export async function saveStats(stats) {
   }
 }
 
-/** Load dictionary + supplement + variant table and build a checker. */
+export async function saveError(error) {
+  try {
+    await api.storage.local.set({
+      lastError: { message: String(error?.message ?? error), at: Date.now() },
+    });
+  } catch {
+    /* nothing else to do: the console line still fires */
+  }
+}
+
+/**
+ * Build the checker.
+ *
+ * The dictionary is imported as text and bundled by esbuild, so there is no
+ * runtime `fetch` at all. That matters on a host page like Gmail: an extension
+ * URL fetched from a content script is one more thing a strict page CSP or a
+ * changed web_accessible_resources entry can break, and a bundled string cannot
+ * fail at runtime.
+ */
 export async function loadChecker(personal = []) {
-  const { SpellSquid } = await import('../core/checker.js');
-  const read = async (path) => {
-    const url = api.runtime.getURL(path);
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-    return res.text();
-  };
-  const [aff, dic, supplement, variants] = await Promise.all([
-    read('dict/en_AU.aff'),
-    read('dict/en_AU.dic'),
-    read('dict/supplement.txt'),
-    read('dict/au-variants.txt'),
-  ]);
   const checker = SpellSquid.fromText({ aff, dic, supplement, variants, personal });
   checker.dictionarySize = Number(dic.slice(0, dic.indexOf('\n'))) || 0;
   return checker;
