@@ -136,11 +136,47 @@ function scan() {
     state.sessions.delete(el);
     state.byId.delete(session.id);
   }
+
+  publishStats('scan');
 }
 
 function scheduleScan(delay = 500) {
   clearTimeout(scanTimer);
   scanTimer = setTimeout(scan, delay);
+}
+
+/**
+ * Publish a page-visible summary of what the extension is doing.
+ *
+ * Firefox content scripts are sandboxed, so the page console cannot reach
+ * `window.__spellSquid`. A single attribute on <html> is the only cheap way to
+ * answer, from the page, "did it attach to the compose body, did it read any
+ * words, did it flag anything" — which are three different bugs that look
+ * identical from the compose window. Counts and field labels only, never text.
+ */
+function publishStats(reason) {
+  const sessions = [...state.sessions.values()];
+  const attached = new Set(sessions.map((session) => session.el));
+  const summary = {
+    reason,
+    editors: sessions.map((session) => {
+      const el = session.el;
+      const label = el.getAttribute('aria-label') || el.getAttribute('name') || el.className || el.tagName;
+      return `${session.kind}:${String(label).slice(0, 40)}`;
+    }),
+    issues: sessions.reduce((total, session) => total + session.issues.length, 0),
+    marked: sessions.filter((session) => session.marked).length,
+    words: sessions.reduce((total, session) => total + session.wordCount, 0),
+    // Every contenteditable the page has, and why it was or was not attached.
+    // Labels and flags only: this must never carry the user's text.
+    candidates: [...document.querySelectorAll('[contenteditable]')].slice(0, 8).map((el) => {
+      const label = el.getAttribute('aria-label') || el.getAttribute('name')
+        || String(el.className || '').slice(0, 28) || el.tagName;
+      return `${label} | attr=${el.getAttribute('contenteditable')} | editable=${el.isContentEditable} | on=${attached.has(el)}`;
+    }),
+    at: Date.now(),
+  };
+  document.documentElement.setAttribute('data-spell-squid-stats', JSON.stringify(summary));
 }
 
 /* ---------------------------------------------------------------- events */
@@ -292,6 +328,7 @@ function onStorageChanged(changes, area) {
 
 function onChecked(session) {
   if (!state.active) return;
+  publishStats('check');
   statsPending = {
     host: location.hostname,
     words: session.wordCount,

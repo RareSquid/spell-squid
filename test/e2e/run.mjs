@@ -353,6 +353,21 @@ try {
     await page.close();
   });
 
+  await test('the page-visible diagnostics attribute names the compose body', async () => {
+    const page = await open('gmail-compose.html');
+    await waitForMarks(page, 5);
+    const stats = await page.evaluate(() => JSON.parse(document.documentElement.getAttribute('data-spell-squid-stats')));
+    assert.ok(stats.editors.some((entry) => entry.startsWith('ce:') && entry.includes('Message Body')),
+      `editors: ${JSON.stringify(stats.editors)}`);
+    assert.ok(stats.editors.some((entry) => entry.startsWith('field:') && /subject/i.test(entry)),
+      `editors: ${JSON.stringify(stats.editors)}`);
+    assert.ok(stats.issues >= 6, `issues: ${stats.issues}`);
+    assert.ok(stats.words > 20, `words: ${stats.words}`);
+    assert.equal(stats.marked, 2, 'both the body and the subject should be marked');
+    assert.ok(Array.isArray(stats.candidates) && stats.candidates.length > 0);
+    await page.close();
+  });
+
   await test('marks follow the text when a scrolled thread moves', async () => {
     const page = await open('gmail-scroll.html');
     await waitForMarks(page, 4);

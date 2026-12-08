@@ -5,7 +5,7 @@ English, and works inside Gmail's compose window — body and subject line —
 without touching Gmail's markup.
 
 **Status, read this first.** The checking engine, the overlay and the Gmail-shaped
-fixture are all verified (14 unit checks, 12 end-to-end checks in Firefox 161,
+fixture are all verified (14 unit checks, 13 end-to-end checks in Firefox 161,
 `web-ext lint` clean). The extension has **not** been run against a signed-in
 Gmail account yet, and nothing has been published or signed. Gmail is modelled
 by `test/fixtures/gmail-compose.html` from its current compose DOM; the manual
@@ -134,18 +134,28 @@ document.documentElement.getAttribute('data-spell-squid-ready')
   is written to `lastError` and shown as `Error: …` in pink. The same message is
   in the console as `[spell-squid] failed to start:`.
 
-**4. Did it find the field?** With `ready` = `"1"` and no squiggles:
+**4. Did it find the field?** With `ready` = `"1"`, ask the extension itself:
 
 ```js
-document.querySelector('#spell-squid-host')?.shadowRoot.querySelectorAll('.mark').length
+JSON.parse(document.documentElement.getAttribute('data-spell-squid-stats'))
 ```
 
-`0` means nothing in that field was flagged. Either the text is genuinely correct
-in Australian English, or the field is one we deliberately skip: search boxes
-(`role="searchbox"`, `type=search`, or a `search`/`filter`/`query` hint), inputs
-with `spellcheck="false"` that the site set, `disabled`/`readonly` fields,
-`code`/`pre`, and anything inside `contenteditable="false"` (Gmail's quoted
-signature block). Gmail's compose body and subject line are none of those.
+That returns what the last scan/check saw — no user text, only counts and field
+labels:
+
+- `editors: ["ce:Message Body", "field:Subject"]` — the compose body and subject
+  are attached. If your field is missing from that list, the scan skipped it.
+- `candidates` — every `[contenteditable]` on the page with
+  `attr=… | editable=… | on=…`, i.e. why an element was not attached:
+  `attr=false` (not editable), `editable=false` (Firefox says it is not
+  editable), or `on=false` with both true (scan skipped it — a bug).
+- `words` — how many words the segmenter actually read. `0` with an attached
+  editor means the block walker saw no text.
+- `issues` / `marked` — how many were flagged, and how many sessions painted.
+
+With text in the body, expect `words` in the tens and `issues` > 0. `words` > 0
+with `issues` = 0 means the checker read the text and considered it correct in
+Australian English.
 
 **5. It works elsewhere but not in Gmail.** Reload the Gmail tab after loading
 the add-on — content scripts inject at document load. Then check that the
@@ -309,7 +319,7 @@ Speed, measured in Node with the bundled dictionary: 20,000 tokens re-checked in
 3.4 ms (warm) / 5.5 ms (cold), 2 issues found; the unit suite asserts 400
 sentences finish under 400 ms.
 
-The 12 e2e checks are the behaviour that matters, all against
+The 13 e2e checks are the behaviour that matters, all against
 `test/fixtures/gmail-compose.html`:
 
 1. dictionary loads in-page and answers `colour` = good, `color` = bad, first
@@ -328,7 +338,9 @@ The 12 e2e checks are the behaviour that matters, all against
 9. typing new text produces a fresh check;
 10. Escape closes the card;
 11. setting `enabled: false` in storage clears every mark;
-12. marks follow the text when a scrolled thread moves.
+12. marks follow the text when a scrolled thread moves;
+13. the `data-spell-squid-stats` attribute names the compose body and subject as
+    attached and reports the issue/word counts (the support probe).
 
 **The manual Gmail pass that has not been done** — do this before claiming Gmail
 support, and record the result in `CHANGELOG.md`:

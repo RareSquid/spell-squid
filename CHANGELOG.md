@@ -14,6 +14,24 @@ carry no release date or compare links until they do.
 
 - Nothing yet.
 
+## [0.1.2] — diagnostics: why is nothing underlined?
+
+### Added
+
+- `data-spell-squid-stats` on `<html>`: the last scan/check publishes which
+  editors are attached (`ce:Message Body`, `field:Subject`), how many words were
+  read, how many issues were found and marked, and — for every
+  `[contenteditable]` on the page — whether it was skipped because it is not
+  editable or because the scan missed it. Counts and field labels only; no page
+  text ever leaves the editor. This turns "nothing happens in Gmail" into one
+  console line instead of a desktop session.
+- `data-spell-squid-ready` is documented next to `data-spell-squid-run`, so
+  injected-but-stalled is distinguishable from never-injected.
+
+### Fixed
+
+- Nothing in behaviour; this release exists to make the next report answerable.
+
 ## [0.1.1] — fix: the extension loaded but never ran
 
 ### Fixed
