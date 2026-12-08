@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <title>Gmail compose fixture</title>
+  <style>
+    body { margin: 0; font: 14px/1.5 Arial, sans-serif; background: #f6f8fc; }
+    .window { width: 720px; margin: 24px auto; background: #fff; border: 1px solid #dadce0; border-radius: 8px; }
+    .bar { padding: 10px 14px; border-bottom: 1px solid #eee; font-size: 13px; color: #444; }
+    .subject { width: 100%; box-sizing: border-box; border: 0; padding: 10px 14px; font: 13px/1.4 Arial, sans-serif; }
+    .Am { min-height: 220px; padding: 10px 14px; font: 14px/1.55 Arial, sans-serif; outline: none; }
+    .gmail_signature { color: #777; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <!-- Mirrors the shape of Gmail's compose window: a role=textbox
+       contenteditable body, a subject <input>, a non-editable quoted
+       signature, and obfuscated class names. -->
+  <div class="window">
+    <div class="bar">New Message</div>
+    <input class="subject" name="subjectbox" aria-label="Subject" spellcheck="true" value="Quarterly color figures">
+    <div class="Am Al editable LW-avf tS-tW" contenteditable="true" role="textbox"
+         aria-label="Message Body" spellcheck="true" tabindex="1">
+      <div>Hi Sarah,</div>
+      <div><br></div>
+      <div>I <span>recieve</span> the color report and it looks wonderfull.</div>
+      <div>teh numbers is is fine, and the colo<b>ur</b> is good.</div>
+      <div class="gmail_signature" contenteditable="false">Sent from my defense phone, see teh report</div>
+      <div>Link https://example.com/teh-color and mail first.last@example.com</div>
+    </div>
+  </div>
+  <script>
+    // Record the editor's own input events so the test can prove that a
+    // suggestion replacement reaches Gmail's model the way typing would.
+    window.__inputEvents = [];
+    document.addEventListener('input', (event) => {
+      window.__inputEvents.push({ type: event.inputType, data: event.data });
+    }, true);
+  </script>
+</body>
+</html>

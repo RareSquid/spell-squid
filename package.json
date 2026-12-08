@@ -1,0 +1,30 @@
+{
+  "name": "spell-squid",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Australian English spellchecker for Firefox, built to work in Gmail.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "icons": "python3 scripts/make_icons.py",
+    "dict": "node scripts/fetch-dict.mjs",
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "node --test \"test/unit/**/*.test.mjs\"",
+    "test:e2e": "node test/e2e/run.mjs",
+    "shots": "node test/e2e/screenshots.mjs",
+    "lint": "npx -y web-ext@latest lint --source-dir dist --output text",
+    "package": "npm run build && npx -y web-ext@latest build --source-dir dist --artifacts-dir dist --overwrite-dest"
+  },
+  "dependencies": {
+    "nspell": "^2.1.5"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright": "^1.65.2"
+  }
+}

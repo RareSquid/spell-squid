@@ -1,0 +1,21 @@
+# Keep source files LF everywhere so a Windows checkout matches what CI and the
+# bundler see. The dictionary is data, not text: no conversion, ever. (nspell
+# tolerates CRLF, but the .dic is 554 KB of word list and should not churn.)
+* text=auto
+
+*.js text eol=lf
+*.mjs text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+
+*.aff -text
+*.dic -text
+*.txt -text
+
+*.ttf binary
+*.png binary
+*.zip binary

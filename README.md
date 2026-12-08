@@ -1,0 +1,354 @@
+# spell-squid — Australian English spellchecker for Firefox
+
+A Firefox extension that underlines misspelled words on any page, in Australian
+English, and works inside Gmail's compose window — body and subject line —
+without touching Gmail's markup.
+
+**Status, read this first.** The checking engine, the overlay and the Gmail-shaped
+fixture are all verified (14 unit checks, 12 end-to-end checks in Firefox 161,
+`web-ext lint` clean). The extension has **not** been run against a signed-in
+Gmail account yet, and nothing has been published or signed. Gmail is modelled
+by `test/fixtures/gmail-compose.html` from its current compose DOM; the manual
+checklist under [Verification](#verification) is the step that has not been done.
+Treat "works in Gmail" as *strongly indicated, not proven*, until you run it.
+
+```
+npm install
+npm run build          # → dist/
+```
+
+Then in Firefox: `about:debugging` → **This Firefox** → **Load Temporary Add-on…**
+→ pick `dist/manifest.json`. Temporary add-ons vanish when Firefox restarts; load
+it again after any rebuild.
+
+- [Screenshots](#screenshots)
+- [What it does](#what-it-does)
+- [Requirements](#requirements)
+- [Build and test](#build-and-test)
+- [How it works](#how-it-works)
+- [Source map](#source-map)
+- [Data files](#data-files)
+- [Contracts and conventions](#contracts-and-conventions)
+- [Verification](#verification)
+- [Known limitations and defects](#known-limitations-and-defects)
+- [Where to add things](#where-to-add-things)
+- [Roadmap](#roadmap)
+- [Legal and license](#legal-and-license)
+
+## Screenshots
+
+Marks and suggestion card over the compose fixture (taken from the running
+extension by `test/e2e/screenshots.mjs`):
+
+![Suggestion card over the Gmail compose fixture](docs/screenshot-compose.png)
+
+The toolbar popup, dark-only in the Squid Suite palette:
+
+![Toolbar popup with settings and personal dictionary](docs/screenshot-popup.png)
+
+## What it does
+
+- Underlines misspelled words in Australian English in any text area of any page:
+  `contenteditable` rich-text editors, `<input>` fields (including Gmail's subject
+  line) and `<textarea>`.
+- Leads suggestions with the Australian spelling when the word is a known
+  American variant: `color` → `colour`, `maneuver` → `manoeuvre`, `mom` → `mum`
+  (171 pairs in `dict/au-variants.txt`).
+- Flags a repeated word (`the the`) with a *Remove word* action.
+- Click a squiggle for a card with up to five suggestions, **Add to dictionary**
+  and **Ignore**.
+- Personal dictionary, master on/off switch and a "Replace Firefox spellcheck"
+  switch in the toolbar popup. Everything is stored in `browser.storage.local`.
+- Never inserts elements into the page's editors and never reads or sends your
+  text anywhere: the dictionary is bundled (49,823 entries) and all checking
+  happens locally. No network access at runtime, no telemetry.
+
+## Requirements
+
+| Thing | Version used here | Notes |
+|---|---|---|
+| Firefox | 161.0.1 verified | manifest needs ≥ 140 (desktop) / ≥ 142 (Android) for `data_collection_permissions` |
+| Node | 24.22.1 verified (`>=20` in `engines`) | only for building and testing; the extension itself is plain JS |
+| Python 3 + Pillow | 3.12.10 / Pillow 12.3.0 | only for `npm run icons` (the PNGs are committed) |
+
+The extension itself has no build-time dependency at runtime — `dist/` is
+self-contained.
+
+## Build and test
+
+| Command | What it does |
+|---|---|
+| `npm run build` | bundles `src/` + copies `dict/`, `assets/`, `icons/` into `dist/`, stamping the manifest version from `package.json` |
+| `npm run watch` | same, rebuilding `content.js` on change (inline sourcemaps) |
+| `npm run test:unit` | `node --test test/unit/*.test.mjs` — engine only, no browser, ~0.3 s |
+| `npm run test:e2e` | Playwright Firefox + Gmail fixture, 12 checks, ~90 s |
+| `npm test` | unit then e2e |
+| `npm run lint` | `web-ext lint` on `dist/` — currently 0 errors, 0 warnings, 0 notices |
+| `npm run package` | builds and writes `dist/spell_squid_australian_english-<version>.zip` (rename to `.xpi` to install) |
+| `npm run icons` | redraws `icons/icon-*.png` from `scripts/make_icons.py` |
+| `npm run dict` | re-downloads `dict/en_AU.*` from LibreOffice dictionaries |
+| `node test/e2e/screenshots.mjs` | writes `test/e2e/artifacts/*.png` (git-ignored) and prints the card's suggestion rows |
+
+Do not run `npm run lint` against the repo root — `web-ext` must see `dist/`,
+otherwise it lints `node_modules`.
+
+## How it works
+
+Three layers, only the first of which is interesting to a non-browser project:
+
+```
+            ┌──────────────────────────────────────────────┐
+ text  ────▶│ core/checker.js  (nspell + en_AU.dic)        │  pure JS, no DOM
+            │ tokenise → mask URLs/emails/paths → verdict  │  unit-tested in Node
+            └───────────────┬──────────────────────────────┘
+                            │ issues: {start, end, word, kind, suggestions}
+        ┌───────────────────▼───────────────────┐
+        │ content/segmenter.js                  │  DOM → text blocks + parts
+        │ walk blocks/<br>, skip code/pre/svg,  │  (each char maps back to a
+        │ contenteditable=false, display:none   │  Text node + offset)
+        └───────────────────┬───────────────────┘
+                            │ blocks
+        ┌───────────────────▼───────────────────┐
+        │ content/session.js                    │  one per editable region
+        │ check → measure rects → paint         │  debounced 240–320 ms
+        └───────────────────┬───────────────────┘
+                            │ rects (viewport coords)
+        ┌───────────────────▼───────────────────┐
+        │ content/overlay.js + card.js          │  one shadow-DOM host per page
+        │ fixed layer, 5 px squiggle strips     │  marks + suggestion card
+        └───────────────────────────────────────┘
+```
+
+The design decision that makes Gmail work: **the overlay never writes into the
+editor.** Gmail's compose body is a React-managed `contenteditable`; wrapping
+words in `<span>`s (what a naive spellchecker does) corrupts its model, breaks
+the caret and can duplicate text on send. Instead we measure with
+`Range.getClientRects()` and draw absolutely-positioned 5 px squiggle strips in a
+`position: fixed` shadow root at `z-index: 2147483647`. The only write to the
+editor is the replacement the user explicitly picks, done with
+`document.execCommand('insertText')` after selecting the word's range — which
+fires `beforeinput`/`input`, so Gmail sees a normal edit. `<input>`/`<textarea>`
+values use `setRangeText` + a synthetic `InputEvent`.
+
+The subject line needs a different measurement path (`content/mirror.js`): a
+Range cannot reach inside an `<input>`, so the value is rendered into a hidden,
+identically-styled div, each flagged span is measured there, and the boxes are
+translated back to the field's content box (accounting for `scrollLeft`/`scrollTop`).
+
+Block segmentation matters as much as the overlay: `hello<br>world` must not
+become the word `helloworld`, and words split across inline nodes
+(`colo<b>ur</b>`) must not become two errors. `segmenter.js` walks the DOM,
+starts a new block at every block-level element or `<br>`, and keeps a `parts`
+table so any character offset maps back to a real `(Text node, offset)` pair.
+
+To stop Firefox's own checker double-flagging `colour` with a US dictionary, the
+extension sets `spellcheck="false"` on editors it manages (toggle in the popup)
+and re-asserts it when Gmail sets `spellcheck="true"` back. It records its own
+attribute edit as `data-spell-squid-native="off"` so a site's own
+`spellcheck="false"` is still respected on later scans.
+
+Robustness rules that are load-bearing — do not relax them:
+
+- Debounce is 240 ms after `input`, 320 ms after DOM mutations (Gmail re-renders
+  constantly), and every re-check is a full re-scan of the editor. 20,000 words
+  re-check in ~3.4 ms with a warm cache, so this is cheaper than tracking dirty
+  ranges and far less fragile.
+- On scroll the marks are re-measured, rAF-throttled, because a Gmail thread
+  scrolls inside its own container and `position: fixed` marks would otherwise
+  stay put.
+- A mutation inside our own host is ignored, and our host lives in a shadow root,
+  so the observer cannot feed back into itself.
+
+## Source map
+
+| File | Role |
+|---|---|
+| `src/manifest.json` | MV3 manifest; version is overwritten at build time. `matches: <all_urls>`, `all_frames: true`, `permissions: ["storage"]` only |
+| `src/core/checker.js` | The engine: masking, tokenising, verdicts, suggestions, personal dictionary, repeated-word detection. **No DOM** — keep it that way so it stays unit-testable |
+| `src/content/api.js` | `browser`/`chrome` shim, storage defaults, dictionary loading via `runtime.getURL` |
+| `src/content/segmenter.js` | DOM → blocks + offset→`(node, offset)` mapping; the skip rules live here |
+| `src/content/mirror.js` | Measuring inside `<input>`/`<textarea>`; field-range replacement |
+| `src/content/session.js` | One session per editable region: check, measure, paint, replace, remove, native-checkbox suppression |
+| `src/content/overlay.js` | Shadow host, layer CSS, mark creation, card wiring, Squid Suite tokens |
+| `src/content/card.js` | The suggestion card, built with DOM APIs (no `innerHTML`) |
+| `src/content/index.js` | Bootstrap, editor scanning, event wiring, mutation observer, storage sync, stats |
+| `src/popup/*` | Toolbar popup: two switches, personal dictionary list, status line |
+| `scripts/build.mjs` | esbuild bundle + static copy + manifest version stamp |
+| `scripts/make_icons.py` | Icon generator (Pillow), badge + "A" + pink squiggle |
+| `scripts/fetch-dict.mjs` | Re-downloads the dictionary and its licence notice |
+| `test/unit/checker.test.mjs` | 14 engine tests, including validation of every variant pair |
+| `test/e2e/run.mjs` | 12 DOM checks in Playwright Firefox against `test/fixtures/` |
+| `test/fixtures/gmail-compose.html` | Gmail-shaped compose: body, subject input, quoted signature, URL/email line |
+| `test/fixtures/gmail-scroll.html` | Long body in its own scroller, for the scroll-repaint check |
+
+## Data files
+
+| File | What it is |
+|---|---|
+| `dict/en_AU.aff`, `dict/en_AU.dic` | SCOWL en_AU from LibreOffice dictionaries (49,823 entries, 554 KB). Committed — nothing is downloaded at build or run time |
+| `dict/README_en_AU.txt` | The copyright and permission notice that must ship with the above |
+| `dict/supplement.txt` | Extra accepted words (Australian colloquialisms, email/software vocabulary). One word per line, `#` comments |
+| `dict/au-variants.txt` | US→AU pairs, `american australian`, used to lead the suggestion list. A unit test asserts every pair: the AU form is accepted **and** the US form is flagged, so a rotten entry fails the suite |
+| `assets/fonts/DMSans-Regular.ttf`, `-Bold.ttf`, `DMSans-OFL.txt` | Popup and card type. Loaded into the page from the extension URL, which is why `assets/fonts/*.ttf` is in `web_accessible_resources` |
+
+If a word is rejected but correct, prefer `dict/supplement.txt` (data, no code)
+over a special case in `checker.js`.
+
+## Contracts and conventions
+
+- **One version string.** Edit `package.json`; `scripts/build.mjs` stamps the
+  manifest. The popup reads it from `runtime.getManifest()`. Never type a version
+  literal anywhere else.
+- **Never inject nodes into a page's editor.** Marks and the card live in the
+  overlay's shadow root. If a feature seems to need an editor write, it belongs
+  in `session.replace()`.
+- **Never write page text into `innerHTML`.** `card.js` builds DOM; the string
+  builder was removed because `web-ext lint` flagged it and a word from the page
+  must never be parsed as markup.
+- **`core/checker.js` stays DOM-free.** Both the node tests and the browser
+  depend on that split.
+- **Skip rules are a product decision, not a bug fix.** Unknown capitalised words
+  are skipped (names), as are all-caps runs, anything with a digit, `code`/`pre`,
+  `contenteditable="false"` regions, `display:none`, URLs, emails, paths and
+  money. Adding a rule means adding a case to `test/unit/checker.test.mjs`.
+- **Design tokens** are the Squid Suite palette (canvas `#101216`, badge
+  `#1B1E23`, plate `#262A30`, well `#0B0D10`, bone `#DDE1E6`, muted `#98A1AC`,
+  cyan `#86D4DD` = interaction, pink `#FFA0C4` = attention). Dark mode only. The
+  one exception is the squiggle itself, `#e8548c`, a deepened pink so a 2 px
+  stroke reads on both white and dark page backgrounds.
+- **`dist/` is generated** and git-ignored; a fresh clone must run `npm run build`
+  before Firefox can load it.
+- Test scripts belong in this repo, with paths relative to the repo root (both
+  `run.mjs` and `screenshots.mjs` derive everything from `import.meta.dirname`).
+
+## Verification
+
+Everything below was run at version 0.1.0, on the machine described under
+[Requirements](#requirements).
+
+```
+$ npm run test:unit
+ℹ tests 14   ℹ pass 14   ℹ fail 0
+
+$ npm run test:e2e
+all 12 e2e checks passed
+
+$ npm run lint
+Validation Summary: errors 0  notices 0  warnings 0
+
+$ npx web-ext run --source-dir dist --args=-headless
+Installed C:\cyber\spell-squid\dist as a temporary add-on
+```
+
+Speed, measured in Node with the bundled dictionary: 20,000 tokens re-checked in
+3.4 ms (warm) / 5.5 ms (cold), 2 issues found; the unit suite asserts 400
+sentences finish under 400 ms.
+
+The 12 e2e checks are the behaviour that matters, all against
+`test/fixtures/gmail-compose.html`:
+
+1. dictionary loads in-page and answers `colour` = good, `color` = bad, first
+   suggestion `colour`;
+2. exact mark set over the compose body and subject (signature, URL, email and
+   the split-across-nodes `colour` all correct);
+3. the editor's `innerHTML` is byte-identical before and after painting, and no
+   `[data-spell-squid]` element exists inside it;
+4. the subject `<input>` mark sits on the input's own line (mirror measurement);
+5. clicking a squiggle opens the card with `colour` first, an `AU` tag, and the
+   two actions;
+6. picking `colour` rewrites the body, fires an `input` event, and leaves exactly
+   one `color` mark (the subject line's);
+7. *Add to dictionary* persists to storage and clears the mark;
+8. *Remove word* fixes `is is`;
+9. typing new text produces a fresh check;
+10. Escape closes the card;
+11. setting `enabled: false` in storage clears every mark;
+12. marks follow the text when a scrolled thread moves.
+
+**The manual Gmail pass that has not been done** — do this before claiming Gmail
+support, and record the result in `CHANGELOG.md`:
+
+1. Load `dist/` as a temporary add-on, open `https://mail.google.com`, compose a
+   new message.
+2. Type `I recieve the color report.` in the body: expect marks under `recieve`
+   and `color`.
+3. Click the `color` mark, pick `colour`: the word changes, the caret stays put,
+   the mark disappears, and Gmail keeps its own formatting/undo working
+   (`Ctrl+Z` should undo the replacement).
+4. Put `Quarterly color figures` in the subject: expect a mark there too.
+5. Send the message to yourself and confirm the body arrived as typed — this is
+   the check that proves the editor was not corrupted.
+6. Repeat in a reply (quoted text present) and in a Gmail window that has been
+   resized and scrolled.
+
+## Known limitations and defects
+
+Ranked by risk. None of these is hidden from the popup or the fixture.
+
+1. **No run against a real signed-in Gmail account** — the fixture mirrors the
+   current compose DOM but cannot prove Gmail's own editor logic. Highest risk,
+   see the checklist above.
+2. **A capitalised unknown word is never flagged**, because that is the rule that
+   keeps names (`Sarah`, `Uber`, `Zürich`) out of the results. A typo at the
+   start of a sentence that also looks like a name is missed. This is deliberate;
+   changing it needs a better name heuristic, not a wider flag.
+3. **CSS transforms on an ancestor are unhandled.** Marks use viewport
+   coordinates from `getClientRects()`, so a `transform: scale()`/`translate()`
+   layout can drift. Untested for that case.
+4. **Suggestion quality is nspell's.** The AU variant table (171 pairs) fixes the
+   cases that matter for an Australian writer; ordinary typos are ranked by edit
+   distance and can include weak neighbours (`color` → `colon`).
+5. **Shadow DOM editors are not entered** — the walker starts at the host and
+   stops at a shadow boundary, so editors built as web components get no marks.
+6. **No grammar, style, sentence-capitalisation or homophone checking**
+   (`their`/`there`, `its`/`it's`). Spelling and repeated words only.
+7. **`<input>` measurement is a mirror**, so exotic field styling
+   (`text-indent`, RTL, `transform`) may offset marks. The subject line and plain
+   text fields are correct in the fixture.
+8. **Marks re-measure on scroll in an rAF**, capped by a 60 ms-ish throttle;
+   on a very long document in a slow profile the squiggles can lag a frame behind
+   the text. Not measurable as a defect on this machine.
+9. **No context-menu integration** — interaction is click-only, and a squiggle is
+   a 5 px strip.
+10. **Personal dictionary is `storage.local`**: per profile, not synced, and lost
+    with the profile.
+11. **Unsigned and unpublished.** `npm run package` produces a zip that Firefox
+    will only load via `about:debugging` (temporary) until it is signed by AMO.
+
+## Where to add things
+
+| Change | File |
+|---|---|
+| A word the checker wrongly rejects | `dict/supplement.txt` |
+| A US→AU pair | `dict/au-variants.txt` (+ the validating test is automatic) |
+| A new checking rule or a tokenisation change | `src/core/checker.js` + `test/unit/checker.test.mjs` |
+| A region that must not be checked | `src/content/segmenter.js` (`SKIP_TAGS`, `isSkippedElement`) |
+| A new kind of issue (e.g. capitalisation) | `checker.js` (kind) → `card.js` (label/actions) → `session.js` (fix) |
+| Card layout, colours, wording | `src/content/card.js` + the CSS string in `src/content/overlay.js` |
+| A new setting | `DEFAULTS` in `src/content/api.js`, controls in `src/popup/`, handling in `index.js` → `onStorageChanged` |
+| Editor detection (a new host shape) | `index.js` → `scan()` / `isCheckableField()` |
+| An icon or colour tweak | `scripts/make_icons.py`, then `npm run icons` |
+| Anything packaging- or manifest-related | `src/manifest.json`, `scripts/build.mjs` |
+
+## Roadmap
+
+Not started, in rough priority order: sign and publish to AMO; per-site
+on/off; right-click context menu on a squiggle; sentence-capitalisation and
+homophone checks; editor support across shadow roots; a suggestion ranker that
+learns from accepted corrections; dictionary switching (AU / GB / NZ) with the
+same table-driven approach.
+
+## Legal and license
+
+MIT — see `LICENSE`, copyright "RareSquid and the spell-squid contributors".
+
+Bundled third-party: the en_AU Hunspell dictionary from the SCOWL word lists via
+LibreOffice dictionaries (BSD-style, Kevin Atkinson, plus public-domain
+contributions — full notice in `dict/README_en_AU.txt`), and DM Sans (SIL Open
+Font License 1.1 — `assets/fonts/DMSans-OFL.txt`). Both notices must ship with the
+packaged extension.
+
+The extension checklist runs locally and stores only what the popup shows
+(settings, personal words, a one-line "last checked" summary). No text leaves the
+browser; `browser_specific_settings.gecko.data_collection_permissions` declares
+`["none"]` accordingly.

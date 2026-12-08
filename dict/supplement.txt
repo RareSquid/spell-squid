@@ -1,0 +1,127 @@
+# Extra words this dictionary check accepts on top of en_AU.dic.
+#
+# One word per line, lowercase, # starts a comment. Loaded by the content
+# script at startup (dict/supplement.txt), so a rebuild is not needed to
+# change it — but a reload of the extension is.
+#
+# Keep this list evidence-driven: every entry is a word the en_AU SCOWL list
+# does not have that Australian English writers reasonably use. Australian
+# colloquialisms, currency-of-business jargon and the product names people
+# type in email all belong here. Names do not: unknown Capitalised words are
+# skipped by the checker anyway, and the personal dictionary is the user's
+# own list.
+
+# — Australian English loan/usage words —
+naive
+naïve
+resume
+résumé
+cafe
+café
+cliche
+cliché
+facade
+façade
+fiance
+fiancé
+fiancee
+fiancée
+deja
+déjà
+jalapeno
+jalapeño
+pinata
+piñata
+g'day
+gday
+bushwalking
+rego
+rego's
+ute
+utes
+stubby
+stubbies
+donut
+donuts
+sook
+sanga
+snag
+snags
+maccas
+servo
+arvo
+brekkie
+prezzies
+chook
+chooks
+esky
+smoko
+thongs
+
+# — email and software vocabulary —
+webmail
+inbox
+inboxes
+outbox
+reply-all
+mailbox
+mailboxes
+calendar
+onboarding
+offboarding
+onboard
+offboard
+workflow
+workflows
+roadmap
+roadmaps
+backlog
+standup
+standups
+rollout
+rollouts
+signoff
+signoffs
+hotfix
+hotfixes
+changelog
+readme
+repo
+repos
+repositories
+config
+configs
+localhost
+backend
+frontend
+fullstack
+devops
+kanban
+scrum
+sprint
+sprints
+webinar
+webinars
+podcast
+podcasts
+livestream
+livestreams
+superannuation
+selfie
+selfies
+smartphone
+smartphones
+smartwatch
+ransomware
+phishing
+spoofing
+plug-in
+plug-ins
+emoji
+emojis
+unsubscribe
+clickthrough
+clickthroughs
+ecommerce
+e-commerce
+e-signature

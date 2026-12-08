@@ -1,0 +1,194 @@
+# US → Australian spelling pairs, one pair per line:
+#
+#     american australian
+#
+# The en_AU dictionary already flags the American form; this table exists so
+# the suggestion offered is the Australian spelling even when edit distance
+# points elsewhere ("maneuver" otherwise suggests "makeover"). A pair is only
+# useful if the AU form is in en_AU.dic — test/unit/checker.test.mjs asserts
+# that for every line, so an entry that rots shows up as a failing test.
+#
+# do not add pairs where both spellings are normal Australian usage:
+# program/programme, jail/gaol, jail, tire/tyre (as a verb), practice,
+# license/licence (noun vs verb), check/cheque, draft/draught, yogurt.
+
+# -our / -or
+color colour
+colors colours
+colored coloured
+coloring colouring
+colorful colourful
+behavior behaviour
+behaviors behaviours
+favor favour
+favors favours
+favorite favourite
+favorites favourites
+favorable favourable
+honor honour
+honors honours
+honorable honourable
+labor labour
+labors labours
+neighbor neighbour
+neighbors neighbours
+neighborhood neighbourhood
+humor humour
+rumor rumour
+rumors rumours
+harbor harbour
+armor armour
+endeavor endeavour
+endeavors endeavours
+flavor flavour
+flavors flavours
+savior saviour
+splendor splendour
+vigor vigour
+valor valour
+odor odour
+odors odours
+parlor parlour
+tumor tumour
+candor candour
+demeanor demeanour
+rancor rancour
+succor succour
+vapor vapour
+savor savour
+fervor fervour
+clamor clamour
+splendors splendours
+
+# -ize / -ise
+organize organise
+organized organised
+organizing organising
+organization organisation
+organizations organisations
+realize realise
+realizing realising
+realizes realises
+realized realised
+recognize recognise
+recognized recognised
+recognizing recognising
+apologize apologise
+apologized apologised
+criticize criticise
+criticized criticised
+emphasize emphasise
+emphasized emphasised
+minimize minimise
+minimized minimised
+maximize maximise
+maximized maximised
+summarize summarise
+summarized summarised
+authorize authorise
+authorized authorised
+prioritize prioritise
+prioritized prioritised
+specialize specialise
+specialized specialised
+standardize standardise
+standardized standardised
+customize customise
+customized customised
+optimize optimise
+optimized optimised
+utilize utilise
+utilized utilised
+analyze analyse
+analyzed analysed
+analyzing analysing
+paralyze paralyse
+catalyze catalyse
+memorize memorise
+categorize categorise
+finalize finalise
+finalized finalised
+formalize formalise
+normalize normalise
+capitalize capitalise
+industrialize industrialise
+mobilize mobilise
+stabilize stabilise
+visualize visualise
+initialize initialise
+serialize serialise
+synchronize synchronise
+customization customisation
+optimization optimisation
+visualization visualisation
+
+# -er / -re
+center centre
+centers centres
+centered centred
+theater theatre
+theaters theatres
+fiber fibre
+fibers fibres
+liter litre
+liters litres
+specter spectre
+somber sombre
+caliber calibre
+luster lustre
+meager meagre
+saber sabre
+maneuver manoeuvre
+maneuvers manoeuvres
+
+# -se / -ce
+defense defence
+offense offence
+pretense pretence
+
+# single/double consonant
+traveled travelled
+traveling travelling
+traveler traveller
+travelers travellers
+canceled cancelled
+canceling cancelling
+labeled labelled
+labeling labelling
+modeled modelled
+modeling modelling
+fueled fuelled
+signaled signalled
+signaling signalling
+totaled totalled
+totaling totalling
+dialed dialled
+dialing dialling
+leveled levelled
+marvelous marvellous
+skillful skilful
+willful wilful
+fulfill fulfil
+enroll enrol
+enrollment enrolment
+installment instalment
+distill distil
+instill instil
+panelist panellist
+disheveled dishevelled
+counselor counsellor
+jewelry jewellery
+gray grey
+pajamas pyjamas
+mustache moustache
+omelet omelette
+yogurt yoghurt
+sulfur sulphur
+mold mould
+smolder smoulder
+plow plough
+aluminum aluminium
+mom mum
+airplane aeroplane
+specialty speciality
+ax axe

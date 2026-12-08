@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <title>Spell Squid</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="bar">
+    <img class="mark" src="../icons/icon-32.png" alt="" width="32" height="32">
+    <div class="ident">
+      <h1>Spell Squid</h1>
+      <p class="sub"><span id="locale">Australian English</span> · <span id="version">0.0.0</span></p>
+    </div>
+  </header>
+
+  <div class="rows">
+    <label class="row" for="enabled">
+      <span class="row-label">Check my writing</span>
+      <input type="checkbox" id="enabled" class="switch">
+    </label>
+    <label class="row" for="suppress">
+      <span class="row-label">Replace Firefox spellcheck</span>
+      <input type="checkbox" id="suppress" class="switch">
+    </label>
+  </div>
+
+  <section class="section">
+    <h2>Personal dictionary <span class="count" id="count"></span></h2>
+    <div class="well" id="words"></div>
+    <form class="add" id="add">
+      <input type="text" id="new-word" autocomplete="off" spellcheck="false" placeholder="Add a word" aria-label="Add a word">
+      <button type="submit" class="primary">Add</button>
+    </form>
+  </section>
+
+  <footer class="status" id="status">Not run on a page yet.</footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

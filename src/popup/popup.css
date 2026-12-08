@@ -1,0 +1,198 @@
+@font-face {
+  font-family: 'SpellSquid Sans';
+  font-weight: 400;
+  src: url('../assets/fonts/DMSans-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'SpellSquid Sans';
+  font-weight: 700;
+  src: url('../assets/fonts/DMSans-Bold.ttf') format('truetype');
+}
+
+:root {
+  --canvas: #101216;
+  --badge: #1B1E23;
+  --plate: #262A30;
+  --plate-hover: #2E343B;
+  --well: #0B0D10;
+  --bone: #DDE1E6;
+  --muted: #98A1AC;
+  --primary: #86D4DD;
+  --primary-hover: #97DAE2;
+  --edge: #3D434C;
+  --edge-well: #343B44;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 340px;
+  background: var(--canvas);
+  color: var(--bone);
+  font: 400 13px/1.45 'SpellSquid Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--badge);
+  border-bottom: 1px solid var(--edge);
+}
+.bar .mark { display: block; border-radius: 4px; }
+.ident h1 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.ident .sub {
+  margin: 1px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.rows { padding: 6px 0; border-bottom: 1px solid var(--badge); }
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+.row:hover { background: var(--badge); }
+.row-label { font-size: 13px; }
+
+/* Switch: recessed well track, cyan fill when on. */
+.switch {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 34px;
+  height: 18px;
+  margin: 0;
+  border-radius: 9px;
+  background: var(--well);
+  border: 1px solid var(--edge-well);
+  cursor: pointer;
+  transition: background 90ms linear, border-color 90ms linear;
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 90ms ease, background 90ms linear;
+}
+.switch:checked {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.switch:checked::after {
+  background: var(--canvas);
+  transform: translateX(16px);
+}
+.switch:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.section { padding: 12px 14px 0; }
+.section h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.count { font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--edge); }
+
+.well {
+  min-height: 46px;
+  max-height: 132px;
+  overflow-y: auto;
+  padding: 3px;
+  border: 1px solid var(--edge-well);
+  border-radius: 4px;
+  background: var(--well);
+}
+.well:empty::before {
+  content: 'No words yet.';
+  display: block;
+  padding: 10px 8px;
+  color: var(--edge);
+  font-size: 12px;
+}
+
+.word {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 3px;
+  font-size: 12px;
+}
+.word:hover { background: var(--plate); }
+.word button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 700 15px/1 'SpellSquid Sans', system-ui, sans-serif;
+  padding: 1px 5px;
+  min-width: 22px;
+  cursor: pointer;
+  border-radius: 3px;
+}
+.word button:hover { color: var(--bone); background: var(--plate-hover); }
+
+.add { display: flex; gap: 6px; margin: 8px 0 0; }
+.add input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--edge-well);
+  border-radius: 4px;
+  background: var(--well);
+  color: var(--bone);
+  font: inherit;
+  font-size: 12px;
+}
+.add input::placeholder { color: var(--edge); }
+.add input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+.primary {
+  padding: 7px 14px;
+  border: 1px solid var(--primary);
+  border-radius: 4px;
+  background: var(--primary);
+  color: var(--canvas);
+  font: 700 12px/1.2 'SpellSquid Sans', system-ui, sans-serif;
+  cursor: pointer;
+}
+.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+
+.status {
+  margin: 12px 0 0;
+  padding: 9px 14px 12px;
+  border-top: 1px solid var(--badge);
+  font-size: 11px;
+  color: var(--muted);
+}
