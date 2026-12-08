@@ -63,6 +63,7 @@ const CSS = `
   .word { font-weight: 700; font-size: 13px; color: #DDE1E6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .rows { padding: 4px; max-height: 190px; overflow-y: auto; }
+  .rows[hidden] { display: none; }
   .rows.empty { display: none; }
   .row {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;

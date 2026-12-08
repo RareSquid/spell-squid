@@ -14,6 +14,27 @@ carry no release date or compare links until they do.
 
 - Nothing yet.
 
+## [0.2.0] — every unmatched word is underlined
+
+### Changed
+
+- **An unmatched word is never silently accepted.** `verdict()` gained a fourth
+  answer: `unknown`. Names, abbreviations and product names the dictionary does
+  not contain (`Telstra`, `NSW`, `EBITDA`, `Uber`) are now underlined instead of
+  being skipped, and their card reads *Not in dictionary* with **Add to
+  dictionary** / **Ignore** and **no suggestion rows** — suggesting "Umber" for
+  "Uber" is noise, not help.
+- `skip` is now reserved for things that are not words at all: single letters and
+  tokens carrying a digit. `bad` still means "unknown lowercase word", and those
+  keep their suggestions (with the Australian form first).
+- Because names are flagged, *Add to dictionary* becomes the everyday escape
+  hatch; the personal dictionary absorbs them permanently.
+
+### Fixed
+
+- Nothing; this release is a deliberate behaviour change requested after the
+  0.1.3 fix made the extension visible in Gmail.
+
 ## [0.1.3] — fix: Gmail's compose body is not a [contenteditable] element
 
 ### Fixed

@@ -370,6 +370,29 @@ try {
     await page.close();
   });
 
+  await test('an unmatched name is underlined with no suggestions offered', async () => {
+    const page = await open('gmail-compose.html');
+    await waitForMarks(page, 5);
+    await page.evaluate(() => {
+      const body = document.querySelector('.Am');
+      body.innerHTML = '<div>Ask Squidleigh about the colour.</div>';
+      body.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'x' }));
+    });
+    await page.waitForFunction(() => {
+      const host = document.querySelector('#spell-squid-host');
+      return [...host.shadowRoot.querySelectorAll('.mark')].some((m) => m.title === 'Squidleigh');
+    }, null, { timeout: 8000 });
+
+    await page.locator('.mark[title="Squidleigh"]').first().click();
+    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    const card = await cardState(page);
+    assert.equal(card.label, 'Not in dictionary');
+    assert.equal(card.word, 'Squidleigh');
+    assert.deepEqual(card.rows, [], 'no suggestions for an unmatched word');
+    assert.deepEqual(card.actions, ['Add to dictionary', 'Ignore']);
+    await page.close();
+  });
+
   await test('an editable document with no contenteditable attribute is discovered', async () => {
     const page = await open('designmode-editor.html');
     // No selector can find this editor: the page has designMode on and no

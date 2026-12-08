@@ -72,7 +72,8 @@ export class SuggestionCard {
     const repeated = issue.kind === 'repeated';
     this.labelEl.textContent = repeated
       ? 'Repeated word'
-      : issue.auForm ? 'American spelling' : 'Spelling';
+      : issue.kind === 'unknown' ? 'Not in dictionary'
+        : issue.auForm ? 'American spelling' : 'Spelling';
     this.wordEl.textContent = issue.word;
     this.wordEl.title = issue.word;
 

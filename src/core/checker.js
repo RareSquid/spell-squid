@@ -147,7 +147,12 @@ export class SpellSquid {
 
   /**
    * Is this token spelled correctly in Australian English?
-   * 'good' | 'bad' | 'skip' (untestable: capitalised name, all caps, …)
+   *
+   * 'good'    — matched by the dictionary, the supplement or the personal list.
+   * 'bad'     — unknown, and a lowercase word, so suggestions are useful.
+   * 'unknown' — unknown but not a shape we can suggest for (a name, an
+   *             abbreviation, a product): still underlined, no suggestions.
+   * 'skip'    — not a word at all (a single letter, or it carries a digit).
    */
   verdict(word) {
     const cached = this.verdicts.get(word);
@@ -161,14 +166,13 @@ export class SpellSquid {
   #computeVerdict(word) {
     if (word.length < 2) return 'skip';
     if (HAS_DIGIT.test(word)) return 'skip';
-    if (CAPS.test(word) && word.length > 1) return 'skip'; // NSW, EBITDA, PDF
-    if (UPPER_AFTER_FIRST.test(word)) return 'skip'; // iPhone, PayPal, YouTube
     const lower = word.toLowerCase();
     if (this.personal.has(lower) || this.supplement.has(lower)) return 'good';
     if (this.#isCorrect(word)) return 'good';
-    // An unknown Capitalised word is almost always a name (Sarah, Uber,
-    // Zürich). Flagging those is what makes spellcheckers untrustworthy.
-    if (/^\p{Lu}/u.test(word)) return 'skip';
+    // Unknown, but shaped like a name (Sarah), an abbreviation (EBITDA) or a
+    // product (iPhone). Nothing is silently ignored — these are underlined —
+    // but suggesting "Umber" for "Uber" is noise, so they carry no suggestions.
+    if (CAPS.test(word) || UPPER_AFTER_FIRST.test(word) || /^\p{Lu}/u.test(word)) return 'unknown';
     return 'bad';
   }
 
@@ -278,6 +282,10 @@ export class SpellSquid {
           auForm,
           suggestions: this.suggest(word),
         });
+      } else if (verdict === 'unknown') {
+        // Not in the dictionary and not something we can suggest for. It still
+        // gets a squiggle: an unmatched word is never silently accepted.
+        issues.push({ start, end, word, kind: 'unknown', suggestions: [] });
       } else if (verdict === 'good' && repeated && prev) {
         const gap = text.slice(prev.end, start);
         if (/^\s+$/.test(gap) && prev.word.toLowerCase() === word.toLowerCase()

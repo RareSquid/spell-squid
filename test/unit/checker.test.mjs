@@ -77,10 +77,28 @@ test('common typos are caught', () => {
   }
 });
 
-test('proper nouns and all-caps are left alone', () => {
-  for (const word of ['Uber', 'NSW', 'EBITDA', 'PDF', 'iPhone', 'McDonald', 'YouTube', 'Zürich']) {
-    assert.notEqual(verdict(word), 'bad', `${word} should not be flagged`);
+test('unknown names and abbreviations are flagged, with no suggestions', () => {
+  // Matched by the dictionary: still accepted, no squiggle.
+  for (const word of ['PDF', 'iPhone', 'YouTube', 'McDonald', 'Sarah', 'London', 'Qantas']) {
+    assert.equal(checker.verdict(word), 'good', `${word} should be accepted`);
   }
+  // Not matched by anything: flagged as unknown, never silently accepted.
+  for (const word of ['Uber', 'NSW', 'EBITDA', 'Zürich', 'Smythe', 'Telstra']) {
+    assert.equal(checker.verdict(word), 'unknown', `${word} should be flagged`);
+  }
+  const issues = checker.checkText('Uber NSW EBITDA iPhone');
+  assert.deepEqual(issues.map((issue) => issue.word), ['Uber', 'NSW', 'EBITDA']);
+  for (const issue of issues) {
+    assert.equal(issue.kind, 'unknown');
+    assert.deepEqual(issue.suggestions, []);
+  }
+});
+
+test('a name can be absorbed by the personal dictionary', () => {
+  const local = make();
+  assert.equal(local.verdict('Zorp'), 'unknown');
+  local.addPersonal('Zorp');
+  assert.equal(local.verdict('Zorp'), 'good');
 });
 
 test('urls, emails, paths and money are not checked', () => {
@@ -148,6 +166,7 @@ test('checking a long document stays fast enough for live typing', () => {
 });
 
 test('countWords counts only the words it tested', () => {
-  // Sarah, met, at — NSW (caps) and 3pm (digits) are skipped.
-  assert.equal(checker.countWords('Sarah met NSW at 3pm.'), 3);
+  // Sarah and NSW are counted (they are unmatched words, not skips); 3pm is
+  // skipped because it carries a digit.
+  assert.equal(checker.countWords('Sarah met NSW at 3pm.'), 4);
 });

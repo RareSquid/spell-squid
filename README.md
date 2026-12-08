@@ -5,7 +5,7 @@ English, and works inside Gmail's compose window — body and subject line —
 without touching Gmail's markup.
 
 **Status, read this first.** The checking engine, the overlay and the Gmail-shaped
-fixture are all verified (14 unit checks, 14 end-to-end checks in Firefox 161,
+fixture are all verified (15 unit checks, 15 end-to-end checks in Firefox 161,
 `web-ext lint` clean). The extension has **not** been run against a signed-in
 Gmail account yet, and nothing has been published or signed. Gmail is modelled
 by `test/fixtures/gmail-compose.html` from its current compose DOM; the manual
@@ -65,6 +65,11 @@ The toolbar popup, dark-only in the Squid Suite palette:
   American variant: `color` → `colour`, `maneuver` → `manoeuvre`, `mom` → `mum`
   (171 pairs in `dict/au-variants.txt`).
 - Flags a repeated word (`the the`) with a *Remove word* action.
+- **Underlines every word the dictionary does not match**, including names and
+  abbreviations it lacks (`Telstra`, `NSW`, `EBITDA`). Nothing is silently
+  accepted; where no sensible correction exists the card shows the word as
+  *Not in dictionary* with **Add to dictionary** and **Ignore**, and no
+  suggestion rows.
 - Click a squiggle for a card with up to five suggestions, **Add to dictionary**
   and **Ignore**.
 - Personal dictionary, master on/off switch and a "Replace Firefox spellcheck"
@@ -273,8 +278,8 @@ Robustness rules that are load-bearing — do not relax them:
 | `scripts/build.mjs` | esbuild bundle + static copy + manifest version stamp |
 | `scripts/make_icons.py` | Icon generator (Pillow), badge + "A" + pink squiggle |
 | `scripts/fetch-dict.mjs` | Re-downloads the dictionary and its licence notice |
-| `test/unit/checker.test.mjs` | 14 engine tests, including validation of every variant pair |
-| `test/e2e/run.mjs` | 14 DOM checks in Playwright Firefox against `test/fixtures/` |
+| `test/unit/checker.test.mjs` | 15 engine tests, including validation of every variant pair |
+| `test/e2e/run.mjs` | 15 DOM checks in Playwright Firefox against `test/fixtures/` |
 | `test/fixtures/gmail-compose.html` | Gmail-shaped compose: body, subject input, quoted signature, URL/email line |
 | `test/fixtures/gmail-scroll.html` | Long body in its own scroller, for the scroll-repaint check |
 | `test/fixtures/designmode-editor.html` | Editable document with **no** `contenteditable` attribute (designMode), for the caret-based discovery check |
@@ -305,10 +310,14 @@ over a special case in `checker.js`.
   must never be parsed as markup.
 - **`core/checker.js` stays DOM-free.** Both the node tests and the browser
   depend on that split.
-- **Skip rules are a product decision, not a bug fix.** Unknown capitalised words
-  are skipped (names), as are all-caps runs, anything with a digit, `code`/`pre`,
-  `contenteditable="false"` regions, `display:none`, URLs, emails, paths and
-  money. Adding a rule means adding a case to `test/unit/checker.test.mjs`.
+- **Nothing unmatched is silently accepted.** `verdict()` has four answers:
+  `good` (dictionary, supplement or personal list), `bad` (unknown lowercase
+  word — gets suggestions), `unknown` (unknown but name/abbreviation/product
+  shaped — underlined, no suggestions) and `skip` (not a word: a single letter,
+  or a token carrying a digit). Only non-words are skipped, plus `code`/`pre`,
+  `contenteditable="false"` regions, `display:none`, and the masked spans
+  (URLs, emails, paths, money). Changing any of that is a product decision and
+  needs a case in `test/unit/checker.test.mjs`.
 - **Design tokens** are the Squid Suite palette (canvas `#101216`, badge
   `#1B1E23`, plate `#262A30`, well `#0B0D10`, bone `#DDE1E6`, muted `#98A1AC`,
   cyan `#86D4DD` = interaction, pink `#FFA0C4` = attention). Dark mode only. The
@@ -342,7 +351,7 @@ Speed, measured in Node with the bundled dictionary: 20,000 tokens re-checked in
 3.4 ms (warm) / 5.5 ms (cold), 2 issues found; the unit suite asserts 400
 sentences finish under 400 ms.
 
-The 13 e2e checks are the behaviour that matters, all against
+The 15 e2e checks are the behaviour that matters, all against
 `test/fixtures/gmail-compose.html`:
 
 1. dictionary loads in-page and answers `colour` = good, `color` = bad, first
@@ -365,7 +374,9 @@ The 13 e2e checks are the behaviour that matters, all against
 13. the `data-spell-squid-stats` attribute names the compose body and subject as
     attached, reports the issue/word counts, and does **not** attach Gmail's
     hidden `hist_state` input (the support probe);
-14. an editable document with no `contenteditable` attribute at all (designMode)
+14. an unmatched name (`Squidleigh`) is underlined and its card reads *Not in
+    dictionary* with zero suggestion rows;
+15. an editable document with no `contenteditable` attribute at all (designMode)
     is discovered from the caret and underlined after typing.
 
 **The manual Gmail pass that has not been done** — do this before claiming Gmail
@@ -391,10 +402,12 @@ Ranked by risk. None of these is hidden from the popup or the fixture.
 1. **No run against a real signed-in Gmail account** — the fixture mirrors the
    current compose DOM but cannot prove Gmail's own editor logic. Highest risk,
    see the checklist above.
-2. **A capitalised unknown word is never flagged**, because that is the rule that
-   keeps names (`Sarah`, `Uber`, `Zürich`) out of the results. A typo at the
-   start of a sentence that also looks like a name is missed. This is deliberate;
-   changing it needs a better name heuristic, not a wider flag.
+2. **Every unmatched word is underlined, including names and abbreviations the
+   dictionary lacks** (`Telstra`, `NSW`, `EBITDA`). That is the requested rule —
+   nothing is silently accepted — and the cost is noise on a page full of local
+   names. The escape hatches are *Add to dictionary* in the card and
+   `dict/supplement.txt`; there is no per-word "ignore forever" without adding
+   the word.
 3. **CSS transforms on an ancestor are unhandled.** Marks use viewport
    coordinates from `getClientRects()`, so a `transform: scale()`/`translate()`
    layout can drift. Untested for that case.
