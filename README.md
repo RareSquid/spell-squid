@@ -5,17 +5,18 @@ English, and works inside Gmail's compose window — body and subject line —
 without touching Gmail's markup.
 
 **Status, read this first.** The checking engine, the overlay and the Gmail-shaped
-fixture are all verified (14 unit checks, 13 end-to-end checks in Firefox 161,
+fixture are all verified (14 unit checks, 14 end-to-end checks in Firefox 161,
 `web-ext lint` clean). The extension has **not** been run against a signed-in
 Gmail account yet, and nothing has been published or signed. Gmail is modelled
 by `test/fixtures/gmail-compose.html` from its current compose DOM; the manual
 checklist under [Verification](#verification) is the step that has not been done.
 Treat "works in Gmail" as *strongly indicated, not proven*, until you run it.
 
-0.1.1 exists because of exactly one bug report: the add-on was loaded from
-`src/` instead of `dist/`, Firefox listed it as installed, and it injected
-nothing on any page. See [Troubleshooting](#troubleshooting) — the load folder is
-the first thing to check, always.
+0.1.1 fixed a dead load from `src/`. 0.1.3 fixed the reason Gmail still showed
+nothing with the extension running: **its compose body is not a
+`[contenteditable]` element**, so editor discovery now follows the caret instead
+of a selector. Both failures are documented under
+[Troubleshooting](#troubleshooting).
 
 ```
 npm install
@@ -148,7 +149,13 @@ labels:
 - `candidates` — every `[contenteditable]` on the page with
   `attr=… | editable=… | on=…`, i.e. why an element was not attached:
   `attr=false` (not editable), `editable=false` (Firefox says it is not
-  editable), or `on=false` with both true (scan skipped it — a bug).
+  editable), or `on=false` with both true (scan skipped it — a bug). **An empty
+  `candidates` list with a working editor is the signature of a host app whose
+  editor has no `contenteditable` attribute** — that was Gmail, and it is why
+  discovery now follows the caret.
+- `focus` — the element the caret is in, with `editable=`, `shadowHost=`,
+  `designMode=`, `iframe=` and `on=`. If the editor is real but nothing is
+  attached, this is the line that says what it actually is.
 - `words` — how many words the segmenter actually read. `0` with an attached
   editor means the block walker saw no text.
 - `issues` / `marked` — how many were flagged, and how many sessions painted.
@@ -205,6 +212,21 @@ editor is the replacement the user explicitly picks, done with
 fires `beforeinput`/`input`, so Gmail sees a normal edit. `<input>`/`<textarea>`
 values use `setRangeText` + a synthetic `InputEvent`.
 
+**Editor discovery cannot rely on `[contenteditable]`.** Gmail's current compose
+body carries no `contenteditable` attribute at all (0 matches on the page while
+the body is fully editable), so a selector-based scan attaches to nothing and the
+extension looks dead while running perfectly. Discovery therefore has three
+sources, in this order: `[contenteditable]` elements (fast path for ordinary
+pages), `input`/`textarea` fields that are visible and not search boxes, and —
+the one that matters for Gmail — **whatever the caret is in**, resolved on
+`focusin` through `event.composedPath()[0]`, then up the ancestor chain, across
+shadow boundaries, with `document.designMode === 'on'` as the last resort. An
+editor found inside an open shadow root gets its own `MutationObserver`, because
+the one on `documentElement` cannot see inside it. If you add a host app, add a
+fixture for its shape before trusting the scan — `test/fixtures/designmode-editor.html`
+exists because a page can be fully editable with no contenteditable attribute
+anywhere.
+
 The subject line needs a different measurement path (`content/mirror.js`): a
 Range cannot reach inside an `<input>`, so the value is rendered into a hidden,
 identically-styled div, each flagged span is measured there, and the boxes are
@@ -246,15 +268,16 @@ Robustness rules that are load-bearing — do not relax them:
 | `src/content/session.js` | One session per editable region: check, measure, paint, replace, remove, native-checkbox suppression |
 | `src/content/overlay.js` | Shadow host, layer CSS, mark creation, card wiring, Squid Suite tokens |
 | `src/content/card.js` | The suggestion card, built with DOM APIs (no `innerHTML`) |
-| `src/content/index.js` | Bootstrap, editor scanning, event wiring, mutation observer, storage sync, stats |
+| `src/content/index.js` | Bootstrap, editor discovery (selector, fields, caret, shadow roots, designMode), event wiring, mutation observers, storage sync, page-visible diagnostics |
 | `src/popup/*` | Toolbar popup: two switches, personal dictionary list, status line |
 | `scripts/build.mjs` | esbuild bundle + static copy + manifest version stamp |
 | `scripts/make_icons.py` | Icon generator (Pillow), badge + "A" + pink squiggle |
 | `scripts/fetch-dict.mjs` | Re-downloads the dictionary and its licence notice |
 | `test/unit/checker.test.mjs` | 14 engine tests, including validation of every variant pair |
-| `test/e2e/run.mjs` | 12 DOM checks in Playwright Firefox against `test/fixtures/` |
+| `test/e2e/run.mjs` | 14 DOM checks in Playwright Firefox against `test/fixtures/` |
 | `test/fixtures/gmail-compose.html` | Gmail-shaped compose: body, subject input, quoted signature, URL/email line |
 | `test/fixtures/gmail-scroll.html` | Long body in its own scroller, for the scroll-repaint check |
+| `test/fixtures/designmode-editor.html` | Editable document with **no** `contenteditable` attribute (designMode), for the caret-based discovery check |
 
 ## Data files
 
@@ -340,7 +363,10 @@ The 13 e2e checks are the behaviour that matters, all against
 11. setting `enabled: false` in storage clears every mark;
 12. marks follow the text when a scrolled thread moves;
 13. the `data-spell-squid-stats` attribute names the compose body and subject as
-    attached and reports the issue/word counts (the support probe).
+    attached, reports the issue/word counts, and does **not** attach Gmail's
+    hidden `hist_state` input (the support probe);
+14. an editable document with no `contenteditable` attribute at all (designMode)
+    is discovered from the caret and underlined after typing.
 
 **The manual Gmail pass that has not been done** — do this before claiming Gmail
 support, and record the result in `CHANGELOG.md`:
@@ -375,8 +401,10 @@ Ranked by risk. None of these is hidden from the popup or the fixture.
 4. **Suggestion quality is nspell's.** The AU variant table (171 pairs) fixes the
    cases that matter for an Australian writer; ordinary typos are ranked by edit
    distance and can include weak neighbours (`color` → `colon`).
-5. **Shadow DOM editors are not entered** — the walker starts at the host and
-   stops at a shadow boundary, so editors built as web components get no marks.
+5. **Shadow DOM editors are only entered when open** and only once focused — a
+   closed shadow root cannot be reached from a content script at all, and
+   discovery waits for the caret. An editor whose text is rendered to canvas
+   (Google Docs) can never be checked.
 6. **No grammar, style, sentence-capitalisation or homophone checking**
    (`their`/`there`, `its`/`it's`). Spelling and repeated words only.
 7. **`<input>` measurement is a mirror**, so exotic field styling

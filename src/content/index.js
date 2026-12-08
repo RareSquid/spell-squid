@@ -20,6 +20,8 @@ const state = {
   overlay: new Overlay(),
   sessions: new Map(), // element → session
   byId: new Map(), // session id → session
+  observedRoots: new Set(), // shadow roots with their own observer
+  rootObservers: [],
   active: false,
 };
 
@@ -85,9 +87,16 @@ function isSearchish(el) {
   return /search|filter|query|omni/.test(hints);
 }
 
+function isVisible(el) {
+  // Hidden inputs (Gmail keeps several, e.g. `hist_state`) must never be
+  // checked: they produce issues nobody can see or click.
+  return el.getClientRects().length > 0;
+}
+
 function isCheckableField(el) {
   if (el.disabled || el.readOnly) return false;
   if (el.hasAttribute(`${MARK}-skip`)) return false;
+  if (!isVisible(el)) return false;
   const type = (el.getAttribute('type') || 'text').toLowerCase();
   if (el.tagName === 'INPUT' && !['text', 'search', 'email', 'url', 'tel'].includes(type)) return false;
   // A site that says "do not check this field" wins — unless the attribute is
@@ -95,6 +104,67 @@ function isCheckableField(el) {
   if (el.getAttribute('spellcheck') === 'false' && !el.hasAttribute('data-spell-squid-native')) return false;
   if (isSearchish(el)) return false;
   return true;
+}
+
+/* --------------------------------------------------------- editor discovery
+
+ * Gmail's compose body is not reliably a `[contenteditable]` element: in the
+ * current build the page carries no contenteditable attribute at all, and the
+ * editor is only identifiable by what the caret is in. So discovery follows the
+ * caret as well as the selector, which also covers editors inside an open
+ * shadow root and documents running with designMode.
+ */
+
+function deepActiveElement(root = document) {
+  let el = root.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return el;
+}
+
+/** Nearest ancestor (crossing shadow boundaries) whose computed editability is on. */
+function editableAncestor(node) {
+  let el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+  while (el) {
+    if (el.isContentEditable && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') return el;
+    if (el.parentElement) {
+      el = el.parentElement;
+      continue;
+    }
+    const root = typeof el.getRootNode === 'function' ? el.getRootNode() : null;
+    if (root && root.host) {
+      el = root.host;
+      continue;
+    }
+    break;
+  }
+  return null;
+}
+
+/** The editable region a node belongs to, by editability or designMode. */
+function editableForNode(node) {
+  const direct = editableAncestor(node);
+  if (direct) return direct;
+  const el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+  const doc = el?.ownerDocument;
+  if (doc?.designMode === 'on' && doc.body) return doc.body;
+  return null;
+}
+
+function attach(el) {
+  if (!el || state.sessions.has(el)) return null;
+  if (el.parentElement?.closest(`[${MARK}="editor"]`)) return null;
+  const kind = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' ? 'field' : 'ce';
+  const session = new EditorSession(el, kind, {
+    checker: state.checker,
+    overlay: state.overlay,
+    onChecked,
+  });
+  state.sessions.set(el, session);
+  state.byId.set(session.id, session);
+  session.setNativeSpellcheck(state.settings.suppressNative);
+  session.schedule(80);
+  observeRootOf(el);
+  return session;
 }
 
 function scan() {
@@ -116,18 +186,12 @@ function scan() {
     found.add(el);
   }
 
+  // The editor the caret is in, whatever shape it has.
+  const focused = editableForNode(deepActiveElement());
+  if (focused && !focused.closest(`#spell-squid-host, [${MARK}-skip]`)) found.add(focused);
+
   for (const el of found) {
-    if (state.sessions.has(el)) continue;
-    const kind = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' ? 'field' : 'ce';
-    const session = new EditorSession(el, kind, {
-      checker: state.checker,
-      overlay: state.overlay,
-      onChecked,
-    });
-    state.sessions.set(el, session);
-    state.byId.set(session.id, session);
-    session.setNativeSpellcheck(state.settings.suppressNative);
-    session.schedule(80);
+    attach(el);
   }
 
   for (const [el, session] of [...state.sessions]) {
@@ -140,9 +204,32 @@ function scan() {
   publishStats('scan');
 }
 
+/**
+ * MutationObserver on documentElement cannot see inside a shadow root, so an
+ * editor discovered there gets its own observer.
+ */
+function observeRootOf(el) {
+  const root = typeof el.getRootNode === 'function' ? el.getRootNode() : null;
+  if (!root || !root.host || state.observedRoots.has(root)) return;
+  state.observedRoots.add(root);
+  const observer = new MutationObserver(onMutations);
+  observer.observe(root, { childList: true, subtree: true, characterData: true });
+  state.rootObservers.push(observer);
+}
+
 function scheduleScan(delay = 500) {
   clearTimeout(scanTimer);
   scanTimer = setTimeout(scan, delay);
+}
+
+function describeElement(el) {
+  if (!el) return null;
+  const label = el.getAttribute?.('aria-label') || el.getAttribute?.('name')
+    || String(el.className || '').slice(0, 28) || el.tagName;
+  const root = typeof el.getRootNode === 'function' ? el.getRootNode() : null;
+  return `${el.tagName}:${label} | editable=${el.isContentEditable}`
+    + ` | shadowHost=${Boolean(root?.host)} | designMode=${el.ownerDocument?.designMode}`
+    + ` | iframe=${window.top !== window} | on=${state.sessions.has(el)}`;
 }
 
 /**
@@ -174,6 +261,9 @@ function publishStats(reason) {
         || String(el.className || '').slice(0, 28) || el.tagName;
       return `${label} | attr=${el.getAttribute('contenteditable')} | editable=${el.isContentEditable} | on=${attached.has(el)}`;
     }),
+    // What the caret is in: the signal that finds an editor with no
+    // contenteditable attribute at all.
+    focus: describeElement(deepActiveElement()),
     at: Date.now(),
   };
   document.documentElement.setAttribute('data-spell-squid-stats', JSON.stringify(summary));
@@ -192,12 +282,21 @@ function sessionForNode(node) {
 }
 
 function onInput(event) {
-  const session = sessionForNode(event.target);
+  // composedPath sees through an open shadow root; event.target is retargeted
+  // to the host, which is not what we attached to.
+  const target = event.composedPath?.()[0] ?? event.target;
+  const session = sessionForNode(target);
   if (session) session.schedule(240);
   else scheduleScan(600);
 }
 
-function onFocusIn() {
+function onFocusIn(event) {
+  // The most reliable discovery signal there is: whatever the caret is in.
+  const target = event.composedPath?.()[0] ?? event.target;
+  const editable = editableForNode(target);
+  if (editable && state.active && !state.sessions.has(editable)) {
+    attach(editable);
+  }
   scheduleScan(350);
 }
 

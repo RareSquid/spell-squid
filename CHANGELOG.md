@@ -14,6 +14,34 @@ carry no release date or compare links until they do.
 
 - Nothing yet.
 
+## [0.1.3] — fix: Gmail's compose body is not a [contenteditable] element
+
+### Fixed
+
+- **Editor discovery no longer depends on the `contenteditable` attribute.**
+  Reported from a real Gmail session: `data-spell-squid-run` and `-ready` were
+  `"1"` (running perfectly) while `candidates` was empty and the only attached
+  editor was Gmail's hidden `hist_state` input — the compose body has no
+  `contenteditable` attribute in that build. Discovery now also resolves the
+  editor from the caret on `focusin` (`event.composedPath()[0]`, then up the
+  ancestor chain, across open shadow boundaries, with `document.designMode` as a
+  last resort). Typing is what reveals the editor, so it works even when no
+  selector can describe it.
+- **Hidden fields are no longer attached.** `isCheckableField` requires a
+  non-zero client rect, so Gmail's `hist_state` and similar hidden inputs cannot
+  produce issues that nobody can see or click.
+- `input` events are read from `composedPath()[0]`, so typing inside an open
+  shadow root re-checks instead of being retargeted to the host.
+- Editors found inside a shadow root get their own `MutationObserver`; the one on
+  `documentElement` cannot see inside it.
+
+### Added
+
+- `focus` in `data-spell-squid-stats`: tag, label, `editable=`, `shadowHost=`,
+  `designMode=`, `iframe=` and `on=` for the element the caret is in.
+- `test/fixtures/designmode-editor.html` plus an e2e check that types into a
+  document with **zero** `contenteditable` attributes and expects squiggles.
+
 ## [0.1.2] — diagnostics: why is nothing underlined?
 
 ### Added

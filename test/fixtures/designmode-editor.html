@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <title>designMode editor fixture</title>
+  <style>
+    body { margin: 0; padding: 24px; font: 14px/1.6 Arial, sans-serif; min-height: 100vh; }
+    p { max-width: 640px; color: #333; }
+  </style>
+</head>
+<body>
+  <!-- The editor this models is the classic rich-text shape that has NO
+       contenteditable attribute anywhere: the document runs with designMode
+       on, so everything is editable. Gmail's current compose body cannot be
+       found by `[contenteditable]` either — the extension must discover an
+       editor from the caret, not from a selector. -->
+  <p id="hint">Click anywhere in this document and type — there is no
+    contenteditable attribute to find.</p>
+  <script>
+    document.designMode = 'on';
+  </script>
+</body>
+</html>

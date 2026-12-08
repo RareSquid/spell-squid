@@ -364,7 +364,29 @@ try {
     assert.ok(stats.issues >= 6, `issues: ${stats.issues}`);
     assert.ok(stats.words > 20, `words: ${stats.words}`);
     assert.equal(stats.marked, 2, 'both the body and the subject should be marked');
+    // The hidden `hist_state` input must not be attached.
+    assert.equal(stats.editors.length, 2, `editors: ${JSON.stringify(stats.editors)}`);
     assert.ok(Array.isArray(stats.candidates) && stats.candidates.length > 0);
+    await page.close();
+  });
+
+  await test('an editable document with no contenteditable attribute is discovered', async () => {
+    const page = await open('designmode-editor.html');
+    // No selector can find this editor: the page has designMode on and no
+    // contenteditable attribute anywhere. Only the caret reveals it.
+    const before = await page.evaluate(() => document.querySelectorAll('[contenteditable]').length);
+    assert.equal(before, 0, 'fixture must not have a contenteditable attribute');
+    await page.mouse.click(120, 120);
+    await page.keyboard.type('I recieve the color report.');
+    await page.waitForFunction(() => {
+      const host = document.querySelector('#spell-squid-host');
+      return (host?.shadowRoot?.querySelectorAll('.mark').length ?? 0) >= 2;
+    }, null, { timeout: 8000 });
+    const stats = await page.evaluate(() => JSON.parse(document.documentElement.getAttribute('data-spell-squid-stats')));
+    assert.ok(stats.editors.length >= 1, `editors: ${JSON.stringify(stats.editors)}`);
+    assert.ok(stats.words > 0, `words: ${stats.words}`);
+    assert.ok(stats.issues >= 2, `issues: ${stats.issues}`);
+    assert.ok(String(stats.focus).includes('on=true'), `focus: ${stats.focus}`);
     await page.close();
   });
 
