@@ -5,7 +5,7 @@ English, and works inside Gmail's compose window — body and subject line —
 without touching Gmail's markup.
 
 **Status, read this first.** The checking engine, the overlay and the Gmail-shaped
-fixture are all verified (15 unit checks, 15 end-to-end checks in Firefox 161,
+fixture are all verified (69 unit checks, 21 end-to-end checks in Firefox 159,
 `web-ext lint` clean). The extension has **not** been run against a signed-in
 Gmail account yet, and nothing has been published or signed. Gmail is modelled
 by `test/fixtures/gmail-compose.html` from its current compose DOM; the manual
@@ -64,7 +64,21 @@ The toolbar popup, dark-only in the Squid Suite palette:
 - Leads suggestions with the Australian spelling when the word is a known
   American variant: `color` → `colour`, `maneuver` → `manoeuvre`, `mom` → `mum`
   (171 pairs in `dict/au-variants.txt`).
-- Flags a repeated word (`the the`) with a *Remove word* action.
+- Flags a repeated word (`the the`) with a *Remove word* action, including a
+  repeat that crosses a line break (`the<br>the`).
+- **Checks word choice, not just spelling.** High-precision context rules flag
+  `its` → `it's`, `your welcome` → `you're welcome`, `their is` → `there is`,
+  `better then` → `better than`, `the affect` → `the effect`, `will loose` →
+  `will lose`, and the Australian noun/verb pairs `practice`/`practise` and
+  `license`/`licence` — only where the surrounding text makes the intended word
+  unambiguous. Sentence capitalisation (`Hello. world`), the pronoun `i` → `I`,
+  and article agreement (`a apple` → `an apple`, judged by sound) are checked too.
+- **Suggestions that find the intended word.** A transposition-aware candidate
+  generator and weighted ranker replace nspell's blind suggester: `teh → the`,
+  `peice → piece`, `basicly → basically`, `maintainance → maintenance`,
+  `tounge → tongue`, `yatch → yacht`. Suggestions keep the case you typed
+  (`Recieve → Receive`, `COLOR → COLOUR`), and a capitalised typo gets
+  suggestions instead of an empty card.
 - **Underlines every word the dictionary does not match**, including names and
   abbreviations it lacks (`Telstra`, `NSW`, `EBITDA`). Nothing is silently
   accepted; where no sensible correction exists the card shows the word as
@@ -82,8 +96,8 @@ The toolbar popup, dark-only in the Squid Suite palette:
 
 | Thing | Version used here | Notes |
 |---|---|---|
-| Firefox | 161.0.1 verified | manifest needs ≥ 140 (desktop) / ≥ 142 (Android) for `data_collection_permissions` |
-| Node | 24.22.1 verified (`>=20` in `engines`) | only for building and testing; the extension itself is plain JS |
+| Firefox | 159.0 verified | manifest needs ≥ 140 (desktop) / ≥ 142 (Android) for `data_collection_permissions` |
+| Node | 26.12.1 verified (`>=20` in `engines`) | only for building and testing; the extension itself is plain JS |
 | Python 3 + Pillow | 3.12.10 / Pillow 12.3.0 | only for `npm run icons` (the PNGs are committed) |
 
 The extension itself has no build-time dependency at runtime — `dist/` is
@@ -96,7 +110,7 @@ self-contained.
 | `npm run build` | bundles `src/` + copies `dict/`, `assets/`, `icons/` into `dist/`, stamping the manifest version from `package.json` |
 | `npm run watch` | same, rebuilding `content.js` on change (inline sourcemaps) |
 | `npm run test:unit` | `node --test test/unit/*.test.mjs` — engine only, no browser, ~0.3 s |
-| `npm run test:e2e` | Playwright Firefox + Gmail fixture, 12 checks, ~90 s |
+| `npm run test:e2e` | Playwright Firefox + Gmail fixture, 21 checks, ~90 s |
 | `npm test` | unit then e2e |
 | `npm run lint` | `web-ext lint` on `dist/` — currently 0 errors, 0 warnings, 0 notices |
 | `npm run firefox` | builds, then launches Firefox with the add-on preloaded (`web-ext run`, throwaway profile — no Gmail session) |
@@ -202,7 +216,7 @@ Three layers, only the first of which is interesting to a non-browser project:
                             │ rects (viewport coords)
         ┌───────────────────▼───────────────────┐
         │ content/overlay.js + card.js          │  one shadow-DOM host per page
-        │ fixed layer, 5 px squiggle strips     │  marks + suggestion card
+        │ fixed layer, squiggle marks           │  marks + suggestion card
         └───────────────────────────────────────┘
 ```
 
@@ -210,8 +224,11 @@ The design decision that makes Gmail work: **the overlay never writes into the
 editor.** Gmail's compose body is a React-managed `contenteditable`; wrapping
 words in `<span>`s (what a naive spellchecker does) corrupts its model, breaks
 the caret and can duplicate text on send. Instead we measure with
-`Range.getClientRects()` and draw absolutely-positioned 5 px squiggle strips in a
-`position: fixed` shadow root at `z-index: 2147483647`. The only write to the
+`Range.getClientRects()` and draw absolutely-positioned squiggle marks in a
+`position: fixed` shadow root at `z-index: 2147483647`. Each mark's box is the
+word's whole line box (a few px of pad on every side) and the wavy 5 px band is
+drawn at the bottom of it by `::after`, so the click target is the word and not
+the strip under it. The only write to the
 editor is the replacement the user explicitly picks, done with
 `document.execCommand('insertText')` after selecting the word's range — which
 fires `beforeinput`/`input`, so Gmail sees a normal edit. `<input>`/`<textarea>`
@@ -258,6 +275,13 @@ Robustness rules that are load-bearing — do not relax them:
 - On scroll the marks are re-measured, rAF-throttled, because a Gmail thread
   scrolls inside its own container and `position: fixed` marks would otherwise
   stay put.
+- **Marks follow the editor's box, not an event.** A `ResizeObserver` watches
+  each editor and the boxes that contain it (firing once per frame through a
+  CSS transition), and focus changes, class/style flips and window resizes open
+  a short sampling window — `layout.js` re-measures whatever box moved. Gmail's
+  compose grows a Cc/Bcc row when the recipient field is focused and collapses
+  it on blur, moving every line of the body without resizing the window, so a
+  `resize` listener alone never sees it.
 - A mutation inside our own host is ignored, and our host lives in a shadow root,
   so the observer cannot feed back into itself.
 
@@ -266,11 +290,15 @@ Robustness rules that are load-bearing — do not relax them:
 | File | Role |
 |---|---|
 | `src/manifest.base.json` | MV3 manifest template; the build stamps `version` and writes `dist/manifest.json`. Deliberately **not** called `manifest.json`: `dist/` must be the only loadable folder. `matches: <all_urls>`, `all_frames: true`, `permissions: ["storage"]` only |
-| `src/core/checker.js` | The engine: masking, tokenising, verdicts, suggestions, personal dictionary, repeated-word detection. **No DOM** — keep it that way so it stays unit-testable |
+| `src/core/checker.js` | The engine: masking, tokenising, verdicts, suggestions, personal dictionary, repeated-word detection, and the context/capitalisation/article passes. **No DOM** — keep it that way so it stays unit-testable |
+| `src/core/suggest.js` | Candidate generation (one- and two-edit, transposition-aware) and weighted ranking: Damerau-Levenshtein + QWERTY adjacency + letter-multiset bonus + a curated common-word tier. Case preservation. **No DOM** |
+| `src/core/context.js` | High-precision word-choice rules (its/it's, your/you're, there/their, than/then, affect/effect, lose/loose, AU practise/practice + licence/license). Data-driven, **no DOM** |
+| `src/core/grammar.js` | Sentence capitalisation, the pronoun `i`, and article agreement judged by sound (silent h, /juː/, /wʌ/, acronyms). **No DOM** |
 | `src/content/api.js` | `browser`/`chrome` shim, storage defaults, dictionary imports (bundled as text), `lastError` reporting |
 | `src/content/segmenter.js` | DOM → blocks + offset→`(node, offset)` mapping; the skip rules live here |
 | `src/content/mirror.js` | Measuring inside `<input>`/`<textarea>`; field-range replacement |
 | `src/content/session.js` | One session per editable region: check, measure, paint, replace, remove, native-checkbox suppression |
+| `src/content/layout.js` | Watches editor geometry (`ResizeObserver` on the editor and its wrappers, plus sampled boxes after focus/attribute/window changes) so marks repaint when the page reflows without a window resize |
 | `src/content/overlay.js` | Shadow host, layer CSS, mark creation, card wiring, Squid Suite tokens |
 | `src/content/card.js` | The suggestion card, built with DOM APIs (no `innerHTML`) |
 | `src/content/index.js` | Bootstrap, editor discovery (selector, fields, caret, shadow roots, designMode), event wiring, mutation observers, storage sync, page-visible diagnostics |
@@ -279,10 +307,15 @@ Robustness rules that are load-bearing — do not relax them:
 | `scripts/make_icons.py` | Icon generator (Pillow), badge + "A" + pink squiggle |
 | `scripts/fetch-dict.mjs` | Re-downloads the dictionary and its licence notice |
 | `test/unit/checker.test.mjs` | 15 engine tests, including validation of every variant pair |
-| `test/e2e/run.mjs` | 15 DOM checks in Playwright Firefox against `test/fixtures/` |
+| `test/unit/suggestions.test.mjs` | Suggestion ranking, case preservation, capitalised-typo verdict, lazy search and its budget |
+| `test/unit/context.test.mjs` | Word-choice rules: each fires only in its unambiguous context and stays quiet on correct prose |
+| `test/unit/grammar.test.mjs` | Capitalisation, the pronoun `i`, article agreement and cross-block state |
+| `test/e2e/run.mjs` | 21 DOM checks in Playwright Firefox against `test/fixtures/` |
 | `test/fixtures/gmail-compose.html` | Gmail-shaped compose: body, subject input, quoted signature, URL/email line |
 | `test/fixtures/gmail-scroll.html` | Long body in its own scroller, for the scroll-repaint check |
+| `test/fixtures/gmail-compose-resize.html` | Compose that grows a Cc/Bcc row when the recipient field is focused, moving the body without resizing the window; each flagged word is its own span so a mark can be compared with the word's box |
 | `test/fixtures/designmode-editor.html` | Editable document with **no** `contenteditable` attribute (designMode), for the caret-based discovery check |
+| `test/fixtures/context-checks.html` | Compose body exercising word-choice, capitalisation, article and cross-block repeat checks |
 
 ## Data files
 
@@ -330,19 +363,23 @@ over a special case in `checker.js`.
 
 ## Verification
 
-Everything below was run at version 0.1.0, on the machine described under
-[Requirements](#requirements).
+Everything below was re-run at version 0.2.0, on the machine described under
+[Requirements](#requirements); the launch check is from 0.1.0.
 
 ```
 $ npm run test:unit
-ℹ tests 14   ℹ pass 14   ℹ fail 0
+ℹ tests 69   ℹ pass 69   ℹ fail 0
 
 $ npm run test:e2e
-all 12 e2e checks passed
+all 21 e2e checks passed
 
 $ npm run lint
 Validation Summary: errors 0  notices 0  warnings 0
+```
 
+The 0.1.0 launch check:
+
+```
 $ npx web-ext run --source-dir dist --args=-headless
 Installed C:\cyber\spell-squid\dist as a temporary add-on
 ```
@@ -351,8 +388,8 @@ Speed, measured in Node with the bundled dictionary: 20,000 tokens re-checked in
 3.4 ms (warm) / 5.5 ms (cold), 2 issues found; the unit suite asserts 400
 sentences finish under 400 ms.
 
-The 15 e2e checks are the behaviour that matters, all against
-`test/fixtures/gmail-compose.html`:
+The 21 e2e checks are the behaviour that matters, all against
+`test/fixtures/gmail-compose.html` unless named otherwise:
 
 1. dictionary loads in-page and answers `colour` = good, `color` = bad, first
    suggestion `colour`;
@@ -363,21 +400,38 @@ The 15 e2e checks are the behaviour that matters, all against
 4. the subject `<input>` mark sits on the input's own line (mirror measurement);
 5. clicking a squiggle opens the card with `colour` first, an `AU` tag, and the
    two actions;
-6. picking `colour` rewrites the body, fires an `input` event, and leaves exactly
+6. the whole word is the click target: the mark's box is the word's line box
+   (≥14 px tall where the band is 5 px), and a click up in the letters — not on
+   the band — opens the card;
+7. picking `colour` rewrites the body, fires an `input` event, and leaves exactly
    one `color` mark (the subject line's);
-7. *Add to dictionary* persists to storage and clears the mark;
-8. *Remove word* fixes `is is`;
-9. typing new text produces a fresh check;
-10. Escape closes the card;
-11. setting `enabled: false` in storage clears every mark;
-12. marks follow the text when a scrolled thread moves;
-13. the `data-spell-squid-stats` attribute names the compose body and subject as
+8. *Add to dictionary* persists to storage and clears the mark;
+9. *Remove word* fixes `is is`;
+10. typing new text produces a fresh check;
+11. Escape closes the card;
+12. setting `enabled: false` in storage clears every mark;
+13. marks follow the text when a scrolled thread moves;
+14. the `data-spell-squid-stats` attribute names the compose body and subject as
     attached, reports the issue/word counts, and does **not** attach Gmail's
     hidden `hist_state` input (the support probe);
-14. an unmatched name (`Squidleigh`) is underlined and its card reads *Not in
+15. an unmatched name (`Squidleigh`) is underlined and its card reads *Not in
     dictionary* with zero suggestion rows;
-15. an editable document with no `contenteditable` attribute at all (designMode)
-    is discovered from the caret and underlined after typing.
+16. an editable document with no `contenteditable` attribute at all (designMode)
+    is discovered from the caret and underlined after typing;
+17. marks cover their words when the compose window grows a Cc/Bcc row on focus
+    and collapses it on blur — no window `resize` fires for either
+    (`gmail-compose-resize.html`, every mark compared with its word's box);
+18. the suggestion card stays open and re-anchors on its word when the same
+    layout shift happens under it;
+19. a context issue (`Its a lovely day`) opens a *Wrong word?* card offering
+    `It's`, and picking it rewrites the word and fires an `input` event
+    (`context-checks.html`);
+20. capitalisation (`Hello. world` → `World`), the pronoun `i` → `I`, article
+    agreement (`A apple` → `An`, `An dog` → `A`) and a cross-block repeat
+    (`the<br>the`) are all flagged (`context-checks.html`);
+21. the editor's `innerHTML` is byte-identical before and after the context
+    checks paint, with no `[data-spell-squid]` element inside it
+    (`context-checks.html`).
 
 **The manual Gmail pass that has not been done** — do this before claiming Gmail
 support, and record the result in `CHANGELOG.md`:
@@ -394,6 +448,9 @@ support, and record the result in `CHANGELOG.md`:
    the check that proves the editor was not corrupted.
 6. Repeat in a reply (quoted text present) and in a Gmail window that has been
    resized and scrolled.
+7. Click into the To field and then click back into the body: the row of
+   recipient chips grows and collapses, and the squiggles must move with the
+   text — never stay where the words used to be.
 
 ## Known limitations and defects
 
@@ -411,23 +468,33 @@ Ranked by risk. None of these is hidden from the popup or the fixture.
 3. **CSS transforms on an ancestor are unhandled.** Marks use viewport
    coordinates from `getClientRects()`, so a `transform: scale()`/`translate()`
    layout can drift. Untested for that case.
-4. **Suggestion quality is nspell's.** The AU variant table (171 pairs) fixes the
-   cases that matter for an Australian writer; ordinary typos are ranked by edit
-   distance and can include weak neighbours (`color` → `colon`).
+4. **Suggestion ranking is heuristic, not corpus-backed.** The engine generates
+   transposition-aware candidates and ranks them by weighted edit distance, key
+   adjacency, a letter-multiset bonus and a curated common-word tier. This fixes
+   the cases nspell missed (`teh → the`, `basicly → basically`) but a rare word
+   can still outrank the intended one when both are the same distance away. A
+   frequency corpus would sharpen this but would drag an LDC/CC-BY-SA licence
+   into the bundle, so the tier is hand-picked data instead.
 5. **Shadow DOM editors are only entered when open** and only once focused — a
    closed shadow root cannot be reached from a content script at all, and
    discovery waits for the caret. An editor whose text is rendered to canvas
    (Google Docs) can never be checked.
-6. **No grammar, style, sentence-capitalisation or homophone checking**
-   (`their`/`there`, `its`/`it's`). Spelling and repeated words only.
+6. **Word-choice rules are a curated, high-precision set, not a grammar.**
+   `its`/`it's`, `your`/`you're`, `there`/`their`/`they're`, `than`/`then`,
+   `affect`/`effect`, `lose`/`loose` and the AU `practice`/`practise`,
+   `license`/`licence` pairs are checked only in unambiguous contexts. There is
+   no full homophone disambiguation, tense agreement, or style checking; a
+   confusion outside the rule set is not flagged.
 7. **`<input>` measurement is a mirror**, so exotic field styling
    (`text-indent`, RTL, `transform`) may offset marks. The subject line and plain
    text fields are correct in the fixture.
 8. **Marks re-measure on scroll in an rAF**, capped by a 60 ms-ish throttle;
    on a very long document in a slow profile the squiggles can lag a frame behind
    the text. Not measurable as a defect on this machine.
-9. **No context-menu integration** — interaction is click-only, and a squiggle is
-   a 5 px strip.
+9. **No context-menu integration** — interaction is click-only, and a click
+   lands on the mark, so clicking a flagged word opens the card instead of
+   placing the caret in that word. Everything else on the line still places the
+   caret normally; the horizontal pad is 2 px so the gaps between words do too.
 10. **Personal dictionary is `storage.local`**: per profile, not synced, and lost
     with the profile.
 11. **Unsigned and unpublished.** `npm run package` produces a zip that Firefox
@@ -440,8 +507,11 @@ Ranked by risk. None of these is hidden from the popup or the fixture.
 | A word the checker wrongly rejects | `dict/supplement.txt` |
 | A US→AU pair | `dict/au-variants.txt` (+ the validating test is automatic) |
 | A new checking rule or a tokenisation change | `src/core/checker.js` + `test/unit/checker.test.mjs` |
+| A word-choice (confusion) rule | `src/core/context.js` + `test/unit/context.test.mjs` |
+| A capitalisation or article rule / sound exception | `src/core/grammar.js` + `test/unit/grammar.test.mjs` |
+| Suggestion ranking or candidate generation | `src/core/suggest.js` + `test/unit/suggestions.test.mjs` |
 | A region that must not be checked | `src/content/segmenter.js` (`SKIP_TAGS`, `isSkippedElement`) |
-| A new kind of issue (e.g. capitalisation) | `checker.js` (kind) → `card.js` (label/actions) → `session.js` (fix) |
+| A new kind of issue | `checker.js` (kind) → `card.js` (label/actions) → `overlay.js` (mark title) → `session.js` (fix) |
 | Card layout, colours, wording | `src/content/card.js` + the CSS string in `src/content/overlay.js` |
 | A new setting | `DEFAULTS` in `src/content/api.js`, controls in `src/popup/`, handling in `index.js` → `onStorageChanged` |
 | Editor detection (a new host shape) | `index.js` → `scan()` / `isCheckableField()` |
@@ -451,10 +521,14 @@ Ranked by risk. None of these is hidden from the popup or the fixture.
 ## Roadmap
 
 Not started, in rough priority order: sign and publish to AMO; per-site
-on/off; right-click context menu on a squiggle; sentence-capitalisation and
-homophone checks; editor support across shadow roots; a suggestion ranker that
-learns from accepted corrections; dictionary switching (AU / GB / NZ) with the
-same table-driven approach.
+on/off; right-click context menu on a squiggle; editor support across shadow
+roots; a suggestion ranker that learns from accepted corrections; dictionary
+switching (AU / GB / NZ) with the same table-driven approach; widening the
+word-choice rule set and adding tense/number agreement.
+
+Done since the last revision: sentence-capitalisation, the pronoun `i`, article
+agreement, a curated set of homophone/confusion checks, cross-block repeated
+words, and a transposition-aware suggestion ranker with case preservation.
 
 ## Legal and license
 

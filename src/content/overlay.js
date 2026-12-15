@@ -10,10 +10,26 @@
 import { SuggestionCard } from './card.js';
 import { api } from './api.js';
 
+/** Identity of a flagged word that survives a re-check rebuilding its object. */
+const issueKey = (issue) => `${issue.kind}:${issue.start}:${issue.end}:${issue.word}`;
+
 const UNDERLINE = "#e8548c";
 const SQUIGGLE = "url(\"data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg'"
   + " width='6' height='4'%3E%3Cpath d='M0 2Q1.5 0.6 3 2Q4.5 3.4 6 2' fill='none'"
   + " stroke='%23e8548c' stroke-width='1.2' stroke-linecap='round'/%3E%3C/svg%3E\")";
+
+/* A mark is a click target that happens to draw a squiggle, not a squiggle you
+ * have to hit: a 5 px strip under a 14 px word is a 5 px target. The element's
+ * box is the word's whole line box plus a small pad, and the wavy band is drawn
+ * at the bottom of it, exactly where the old strip sat.
+ *
+ * The horizontal pad stays at 2 px so the gap between two words still places
+ * the caret; the band itself is inset by it and never reaches into that gap. */
+const HIT_PAD_X = 2;
+const HIT_PAD_TOP = 3;
+const HIT_PAD_BOTTOM = 4;
+const BAND_HEIGHT = 5;
+const BAND_BOTTOM = HIT_PAD_BOTTOM + 1; // band bottom = word's bottom - 1, as before
 
 const FONT_FACES = (regular, bold) => `
   @font-face { font-family: 'SpellSquid Sans'; font-weight: 400; font-display: swap; src: url('${regular}') format('truetype'); }
@@ -27,18 +43,26 @@ const CSS = `
 
   .mark {
     position: absolute;
-    height: 5px;
     pointer-events: auto;
     cursor: pointer;
+    border-radius: 3px;
+    transition: background-color 60ms linear;
+  }
+  .mark::after {
+    content: '';
+    position: absolute;
+    left: ${HIT_PAD_X}px;
+    right: ${HIT_PAD_X}px;
+    bottom: ${BAND_BOTTOM}px;
+    height: ${BAND_HEIGHT}px;
     border-radius: 2px;
     background-image: ${SQUIGGLE};
     background-repeat: repeat-x;
     background-position: left bottom;
     background-size: 6px 4px;
-    transition: background-color 60ms linear;
   }
   .mark:hover, .mark:focus-visible {
-    background-color: rgba(232, 84, 140, 0.14);
+    background-color: rgba(232, 84, 140, 0.12);
     outline: none;
   }
 
@@ -97,6 +121,7 @@ export class Overlay {
     this.card = null;
     this.groups = new Map();
     this.active = null;
+    this.activeKey = null;
     this.onActivate = null;
     this.fontStyleId = 'spell-squid-fonts';
   }
@@ -198,8 +223,10 @@ export class Overlay {
   paint(session, marks) {
     this.mount();
     const group = this.#group(session);
+    // A repaint can be caused by the text moving under an open card; the card
+    // follows its mark instead of disappearing or staying behind.
+    const follows = this.active === session && this.cardVisible;
     group.textContent = '';
-    if (this.active === session) this.hideCard();
 
     const fragment = document.createDocumentFragment();
     const viewportWidth = document.documentElement.clientWidth;
@@ -214,15 +241,42 @@ export class Overlay {
         mark.className = 'mark';
         mark.dataset.session = session.id;
         mark.dataset.issue = String(issueIndex);
-        mark.style.left = `${Math.round(rect.left)}px`;
-        mark.style.top = `${Math.round(Math.max(0, rect.top + rect.height - 6))}px`;
-        mark.style.width = `${Math.max(2, Math.round(rect.width))}px`;
-        mark.title = issue.kind === 'repeated' ? `Repeated word: ${issue.word}` : issue.word;
+        // The whole word is the target: the line box it sits on, grown by the
+        // pads. The squiggle is drawn at the bottom of this box by ::after.
+        mark.style.left = `${Math.round(rect.left) - HIT_PAD_X}px`;
+        mark.style.top = `${Math.round(Math.max(0, rect.top - HIT_PAD_TOP))}px`;
+        mark.style.width = `${Math.max(2, Math.round(rect.width) + HIT_PAD_X * 2)}px`;
+        mark.style.height = `${Math.round(rect.height) + HIT_PAD_TOP + HIT_PAD_BOTTOM}px`;
+        mark.title = issue.kind === 'repeated' ? `Repeated word: ${issue.word}`
+          : issue.kind === 'context' ? `Wrong word? ${issue.word} → ${issue.suggestions[0] ?? ''}`
+            : issue.kind === 'capitalisation' ? `Capitalise: ${issue.suggestions[0] ?? issue.word}`
+              : issue.kind === 'article' ? `Article: ${issue.word} → ${issue.suggestions[0] ?? ''}`
+                : issue.word;
         fragment.appendChild(mark);
       }
     });
     group.appendChild(fragment);
     session.marked = group.childElementCount > 0;
+    if (follows) this.#followCard();
+  }
+
+  /** Re-anchor an open card on its mark, or close it if the mark is gone. */
+  #followCard() {
+    const group = this.groups.get(this.active);
+    if (!group || !this.activeKey) {
+      this.hideCard();
+      return;
+    }
+    for (const mark of group.children) {
+      const issue = this.active.issues[Number(mark.dataset.issue)];
+      if (!issue || issueKey(issue) !== this.activeKey) continue;
+      // A re-check rebuilds the issue objects; keep the card pointing at the
+      // live one so a pick replaces the right offsets.
+      if (issue !== this.card.issue) this.card.issue = issue;
+      this.card.reposition(mark.getBoundingClientRect());
+      return;
+    }
+    this.hideCard();
   }
 
   openCard(session, issue, anchor) {
@@ -236,12 +290,14 @@ export class Overlay {
       });
     }
     this.active = session;
+    this.activeKey = issueKey(issue);
     this.card.show({ issue, anchor });
   }
 
   hideCard() {
     if (this.card?.visible) this.card.hide();
     this.active = null;
+    this.activeKey = null;
   }
 
   get cardVisible() {

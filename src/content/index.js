@@ -8,16 +8,23 @@
  * ------------------------------------------------------------------------ */
 
 import { api, loadSettings, loadChecker, saveError } from './api.js';
+import { LayoutWatcher } from './layout.js';
 import { Overlay } from './overlay.js';
 import { EditorSession, ignoreKey } from './session.js';
 
 const MARK = 'data-spell-squid';
 const RUN_FLAG = 'data-spell-squid-run';
 
+/* Attribute flips that move content without resizing anything: Gmail adds a
+ * class to the compose window to grow its Cc/Bcc row, and removes it on blur.
+ * They are not reasons to rescan the document, only to re-measure the marks. */
+const LAYOUT_ATTRS = new Set(['class', 'style', 'hidden', 'aria-hidden', 'aria-expanded']);
+
 const state = {
   settings: null,
   checker: null,
   overlay: new Overlay(),
+  layout: new LayoutWatcher(repaintSession),
   sessions: new Map(), // element → session
   byId: new Map(), // session id → session
   observedRoots: new Set(), // shadow roots with their own observer
@@ -61,7 +68,10 @@ function applySettings({ initial = false } = {}) {
   state.active = Boolean(enabled);
 
   if (!state.active) {
-    for (const session of state.sessions.values()) session.dispose();
+    for (const session of state.sessions.values()) {
+      session.dispose();
+      state.layout.untrack(session);
+    }
     state.sessions.clear();
     state.byId.clear();
     state.overlay.clearAll();
@@ -162,6 +172,7 @@ function attach(el) {
   state.sessions.set(el, session);
   state.byId.set(session.id, session);
   session.setNativeSpellcheck(state.settings.suppressNative);
+  state.layout.track(session);
   session.schedule(80);
   observeRootOf(el);
   return session;
@@ -197,6 +208,7 @@ function scan() {
   for (const [el, session] of [...state.sessions]) {
     if (el.isConnected && found.has(el)) continue;
     session.dispose();
+    state.layout.untrack(session);
     state.sessions.delete(el);
     state.byId.delete(session.id);
   }
@@ -297,7 +309,15 @@ function onFocusIn(event) {
   if (editable && state.active && !state.sessions.has(editable)) {
     attach(editable);
   }
+  // Focus is also what makes Gmail grow its recipient row, so sample the boxes.
+  state.layout.poke();
   scheduleScan(350);
+}
+
+function onFocusOut() {
+  // Blurring the recipient field is what collapses that row again: the text
+  // moves under marks that were laid out for the previous geometry.
+  state.layout.poke();
 }
 
 function onScroll() {
@@ -307,16 +327,22 @@ function onScroll() {
     scrollPending = false;
     if (!state.active) return;
     state.overlay.hideCard();
-    for (const session of state.sessions.values()) {
-      if (session.marked) session.paint();
-    }
+    for (const session of state.sessions.values()) repaintSession(session);
+    state.layout.sync();
   });
 }
 
+/** The editor's text has not changed but where it sits has: re-measure it. */
+function repaintSession(session) {
+  if (!state.active || session.destroyed || !session.issues.length) return;
+  session.paint();
+}
+
 function onResize() {
-  for (const session of state.sessions.values()) {
-    if (session.marked) session.paint();
-  }
+  // A window resize is only one of the ways the editor can move; the watcher
+  // samples the editor's own box, its wrappers and any transition in flight.
+  state.layout.poke();
+  for (const session of state.sessions.values()) repaintSession(session);
 }
 
 function onKeyDown(event) {
@@ -343,6 +369,9 @@ function onMutations(records) {
         if (session && record.target.getAttribute('spellcheck') !== 'false') {
           session.setNativeSpellcheck(true);
         }
+      } else if (LAYOUT_ATTRS.has(record.attributeName)) {
+        // Not a new editor, just a new layout: re-measure, never rescan.
+        state.layout.poke();
       } else {
         rescan = true;
       }
@@ -359,6 +388,7 @@ function onMutations(records) {
 function watch() {
   document.addEventListener('input', onInput, true);
   document.addEventListener('focusin', onFocusIn, true);
+  document.addEventListener('focusout', onFocusOut, true);
   document.addEventListener('scroll', onScroll, { capture: true, passive: true });
   document.addEventListener('keydown', onKeyDown, true);
   document.addEventListener('mousedown', onPointerDown, true);
@@ -371,7 +401,7 @@ function watch() {
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['spellcheck', 'contenteditable'],
+    attributeFilter: ['spellcheck', 'contenteditable', 'class', 'style', 'hidden', 'aria-hidden', 'aria-expanded'],
   });
 }
 

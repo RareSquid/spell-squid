@@ -146,6 +146,31 @@ const waitForMarks = (page, count = 1) => page.waitForFunction((min) => {
 
 const bodyText = (page) => page.evaluate(() => document.querySelector('.Am').innerText.replace(/\s+/g, ' ').trim());
 
+/**
+ * Every mark must cover the word it belongs to — that is the click target —
+ * and must not drift off it. The resize fixture gives each flagged word its own
+ * span, so the expected box is the span's box. The slack is a few pixels of
+ * pad; a stale mark is a full line out, which this catches.
+ */
+const marksOnWords = (page, slack = 6) => page.waitForFunction((limit) => {
+  const host = document.querySelector('#spell-squid-host');
+  const marks = [...(host?.shadowRoot?.querySelectorAll('.mark') ?? [])];
+  if (marks.length < 3) return false;
+  return marks.every((mark) => {
+    const word = document.getElementById(`w-${mark.title}`);
+    if (!word) return true;
+    const hit = mark.getBoundingClientRect();
+    const box = word.getBoundingClientRect();
+    const covers = hit.left <= box.left && hit.top <= box.top
+      && hit.right >= box.right && hit.bottom >= box.bottom;
+    const hugs = hit.left >= box.left - limit && hit.top >= box.top - limit
+      && hit.right <= box.right + limit && hit.bottom <= box.bottom + limit;
+    return covers && hugs;
+  });
+}, slack, { timeout: 5000 });
+
+const editorTop = (page) => page.evaluate(() => document.querySelector('.Am').getBoundingClientRect().top);
+
 /* ------------------------------------------------------------------ main */
 
 const server = await serve();
@@ -241,6 +266,27 @@ try {
     assert.deepEqual(card.tags, ['AU']);
     assert.deepEqual(card.actions, ['Add to dictionary', 'Ignore']);
     assert.ok(card.top > 0 && card.left >= 8, `card placed at ${card.left},${card.top}`);
+    await page.close();
+  });
+
+  await test('the whole word is the click target, not a 5 px strip under it', async () => {
+    const page = await open('gmail-compose.html');
+    await waitForMarks(page, 5);
+    const target = await page.evaluate(() => {
+      const host = document.querySelector('#spell-squid-host');
+      const mark = [...host.shadowRoot.querySelectorAll('.mark')].find((m) => m.title === 'color');
+      const rect = mark.getBoundingClientRect();
+      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    });
+    // The word's line box is ~16 px tall here; a strip target would be 5 px.
+    assert.ok(target.height >= 14, `click target is ${Math.round(target.height)}px tall`);
+    assert.ok(target.width >= 30, `click target is ${Math.round(target.width)}px wide`);
+
+    // Click the top of the word — over the letters, far above the squiggle.
+    await page.mouse.click(target.left + target.width / 2, target.top + 3);
+    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    const card = await cardState(page);
+    assert.equal(card.word, 'color');
     await page.close();
   });
 
@@ -425,6 +471,119 @@ try {
     }, Math.max(...before.map((m) => m.top)), { timeout: 5000 });
     const after = await marksIn(page);
     assert.ok(after.length > 0, 'marks disappeared after scrolling');
+    await page.close();
+  });
+
+  await test('marks follow the text when the compose window resizes on blur', async () => {
+    const page = await open('gmail-compose-resize.html');
+    await waitForMarks(page, 4);
+    await marksOnWords(page);
+
+    // Focus the recipient field: Gmail grows the Cc/Bcc row and every line of
+    // the body moves down. Nothing resizes, so no window `resize` fires.
+    const collapsedTop = await editorTop(page);
+    await page.locator('input.to').click();
+    await page.waitForFunction((top) => document.querySelector('.Am').getBoundingClientRect().top > top + 20,
+      collapsedTop, { timeout: 3000 });
+    await marksOnWords(page);
+    const expandedTop = await editorTop(page);
+    assert.ok(expandedTop > collapsedTop + 20, `body moved ${collapsedTop} → ${expandedTop}`);
+
+    // Click off the recipients: the row collapses and the text moves back up.
+    await page.locator('.bar').click();
+    await page.waitForFunction((top) => document.querySelector('.Am').getBoundingClientRect().top < top - 20,
+      expandedTop, { timeout: 3000 });
+    await marksOnWords(page);
+    const settledTop = await editorTop(page);
+    assert.ok(Math.abs(settledTop - collapsedTop) <= 2, `body at ${settledTop}, expected ${collapsedTop}`);
+    await page.close();
+  });
+
+  await test('the suggestion card follows its word when the layout shifts', async () => {
+    const page = await open('gmail-compose-resize.html');
+    await waitForMarks(page, 4);
+    await marksOnWords(page);
+    await page.locator('.mark[title="color"]').first().click();
+    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    const read = () => page.evaluate(() => {
+      const host = document.querySelector('#spell-squid-host');
+      const card = host.shadowRoot.querySelector('.card');
+      const mark = [...host.shadowRoot.querySelectorAll('.mark')].find((m) => m.title === 'color');
+      return {
+        open: !card.hidden,
+        cardTop: Math.round(parseFloat(card.style.top)),
+        markBottom: Math.round(mark.getBoundingClientRect().bottom),
+      };
+    });
+    const before = await read();
+    assert.ok(before.open, 'card did not open');
+    assert.ok(Math.abs(before.cardTop - (before.markBottom + 6)) <= 2,
+      `card at ${before.cardTop}, mark ends at ${before.markBottom}`);
+
+    // Focus without a pointer event, so the card has no reason to close: it
+    // must move with the word instead of sitting where the word used to be.
+    await page.evaluate(() => document.querySelector('.to').focus());
+    await marksOnWords(page);
+    const after = await read();
+    assert.ok(after.open, 'the card closed instead of moving');
+    assert.ok(after.markBottom > before.markBottom + 20, `mark did not move: ${before.markBottom} → ${after.markBottom}`);
+    assert.ok(Math.abs(after.cardTop - (after.markBottom + 6)) <= 2,
+      `card at ${after.cardTop}, mark ends at ${after.markBottom}`);
+    await page.close();
+  });
+  await test('context-aware word choice is flagged and correctable', async () => {
+    const page = await open('context-checks.html');
+    await waitForMarks(page, 8);
+    const stats = await page.evaluate(() => JSON.parse(document.documentElement.getAttribute('data-spell-squid-stats')));
+    assert.ok(stats.issues >= 10, `issues: ${stats.issues}`);
+
+    // "Its a lovely day" — every word is spelled correctly, but "Its" is wrong.
+    await page.locator('.mark[title="Wrong word? Its → It\'s"]').first().click();
+    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    const card = await cardState(page);
+    assert.equal(card.label, 'Wrong word?');
+    assert.equal(card.word, 'Its');
+    assert.deepEqual(card.rows, ["It's"]);
+    assert.deepEqual(card.actions, ['Add to dictionary', 'Ignore']);
+    // Picking the correction rewrites the word and fires an input event.
+    await page.evaluate(() => {
+      window.__inputEvents.length = 0;
+      document.querySelector('#spell-squid-host').shadowRoot.querySelector('.row').click();
+    });
+    await page.waitForFunction(() => document.querySelector('.Am').innerText.includes("It's a lovely day"));
+    const events = await page.evaluate(() => window.__inputEvents.slice());
+    assert.ok(events.length >= 1, 'no input event reached the editor');
+    await page.close();
+  });
+
+  await test('capitalisation, article and cross-block repeats are flagged', async () => {
+    const page = await open('context-checks.html');
+    await waitForMarks(page, 8);
+    const titles = (await marksIn(page)).map((m) => m.title);
+    assert.ok(titles.includes('Capitalise: World'), `titles: ${JSON.stringify(titles)}`);
+    assert.ok(titles.includes('Capitalise: I'), `titles: ${JSON.stringify(titles)}`);
+    assert.ok(titles.includes('Article: A → An'), `titles: ${JSON.stringify(titles)}`);
+    assert.ok(titles.includes('Article: An → A'), `titles: ${JSON.stringify(titles)}`);
+    // "the" at the end of one line and the start of the next is a repeat.
+    assert.ok(titles.includes('Repeated word: the'), `titles: ${JSON.stringify(titles)}`);
+
+    // The capitalisation card offers the capitalised word.
+    await page.locator('.mark[title="Capitalise: World"]').first().click();
+    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    const card = await cardState(page);
+    assert.equal(card.label, 'Capitalisation');
+    assert.deepEqual(card.rows, ['World']);
+    await page.close();
+  });
+
+  await test('the editor markup is never modified by the context checks', async () => {
+    const page = await open('context-checks.html');
+    const before = await page.evaluate(() => document.querySelector('.Am').innerHTML);
+    await waitForMarks(page, 8);
+    const after = await page.evaluate(() => document.querySelector('.Am').innerHTML);
+    assert.equal(after, before, 'compose body HTML changed');
+    const inside = await page.evaluate(() => document.querySelector('.Am').querySelectorAll('[data-spell-squid]').length);
+    assert.equal(inside, 0);
     await page.close();
   });
 } finally {

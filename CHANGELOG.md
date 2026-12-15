@@ -12,7 +12,102 @@ carry no release date or compare links until they do.
 
 ### Added
 
-- Nothing yet.
+- `src/content/layout.js`: a `ResizeObserver` on each editor and the boxes that
+  contain it, plus a short sampling window opened by focus changes, `class`/
+  `style`/`hidden` flips and window resizes. Any box that moves repaints that
+  session's marks — once per frame through a CSS transition.
+- `test/fixtures/gmail-compose-resize.html` plus two e2e checks: marks cover
+  their words across the row growing and collapsing, and the card re-anchors
+  under the same shift.
+- **A real suggestion engine** (`src/core/suggest.js`). nspell's suggester is a
+  Hunspell port that does not generate adjacent transpositions, so `teh` never
+  offered `the`, `peice` never offered `piece`, and `maintainance`, `particurly`,
+  `basicly`, `tounge` and `yatch` got nothing or the wrong word. The engine now
+  generates one- and two-edit candidates itself (deletions, insertions,
+  substitutions and transpositions), validates them against the dictionary, and
+  ranks them by a weighted Damerau-Levenshtein distance with QWERTY key
+  adjacency, a letter-multiset bonus (a rearrangement beats a substitution) and
+  a curated everyday-word tier. `teh → the`, `thier → their`, `wich → which`,
+  `gaurd → guard`, `basicly → basically`, `maintainance → maintenance`,
+  `tounge → tongue`, `yatch → yacht` all lead with the intended word. No
+  frequency corpus is bundled: the common-word tier is hand-picked data, so no
+  LDC/CC-BY-SA licence enters the extension.
+- **Context-aware word choice** (`src/core/context.js`): a word can be spelled
+  correctly and still be wrong. High-precision rules flag `its` → `it's` before
+  a determiner/verb, `your welcome` → `you're welcome`, `their is` → `there is`,
+  `better then` → `better than`, `the affect` → `the effect`, `will loose` →
+  `will lose`, and the Australian noun/verb pairs `practice`/`practise` and
+  `license`/`licence`. Each rule fires only when the surrounding text cannot be
+  read the other way; genuine possessives and verbs are left alone. New issue
+  kind `context`, card label *Wrong word?*.
+- **Sentence capitalisation and the pronoun `i`** (`src/core/grammar.js`): a
+  lowercase word after `.!?` is flagged (abbreviation dots like `etc.` and
+  `e.g.` are not sentence ends), and a standalone `i` is always `I`. New kind
+  `capitalisation`. A block's first word is not assumed to start a sentence, so
+  continuation lines and list items are not noise.
+- **Article agreement** (`src/core/grammar.js`): `a apple` → `an apple`,
+  `an dog` → `a dog`, judged by the *sound* of the next word with curated
+  exceptions for silent h (`an hour`), /juː/ (`a university`, `a European`),
+  /wʌ/ (`a one-time offer`) and acronyms (`an FBI`, `a MP`, `a NASA`). New kind
+  `article`.
+- **Cross-block repeats and sentence state**: `session.check` threads each
+  block's trailing word and sentence-end state into the next, so `the<br>the`
+  is caught. `checker.trailingContext` and `checkText(text, {previous})` carry
+  it; the engine stays DOM-free.
+- `test/unit/suggestions.test.mjs`, `context.test.mjs`, `grammar.test.mjs`
+  (54 new engine tests) and `test/fixtures/context-checks.html` plus three e2e
+  checks (21 total). Every new rule has a test that fails with the rule
+  neutralised.
+
+### Changed
+
+- **Suggestions keep the case of the word typed.** `Recieve` offers `Receive`,
+  `RECIEVE` offers `RECEIVE`, and an all-caps American spelling offers the
+  all-caps Australian form (`COLOR → COLOUR`, was `Colour`). `auForm` and the
+  ranker both mirror the source word's case shape.
+- **A capitalised typo is a spelling issue, not a dead end.** `Recieve` at the
+  start of a sentence was classed `unknown` and got an empty card. A capitalised
+  word one confident typo-edit from the dictionary (a transposition, a
+  doubled/missing letter, or a near-key/vowel substitution) is now `bad` and
+  gets suggestions. Names and abbreviations stay `unknown`: `Uber → Umber` is a
+  distant substitution and `NSW → NEW` is an acronym, so neither is reclassified.
+- **Suggestions are computed on demand.** `checkText` no longer searches for
+  suggestions on every keystroke-driven re-check; the issue carries a lazy
+  `suggestions` getter the card triggers when it opens. `session.check` assigns
+  `issue.block` instead of spreading, so the getter is not evaluated early. The
+  expensive two-edit sweep runs only when a word asks for it.
+- **A mark is the whole word, not a 5 px strip.** The mark element's box *was*
+  the squiggle band, so the clickable part of a flagged word was a 5 px line
+  under it: on the fixture's 14 px body text that is a target 5 px tall and one
+  word wide, and missing it by two pixels does nothing. Each mark now spans the
+  word's line box grown by a small pad — 2 px sideways, 3 px above, 4 px below,
+  23 px tall in the fixture — with the wavy band drawn at the bottom of that box
+  by `::after` on the same pixels as before. Hovering tints the whole target, so
+  the clickable area is visible rather than guessed. The horizontal pad stays at
+  2 px on purpose: the gap between two words still places the caret.
+- An e2e check (18 total) asserts the target is at least the height of the word
+  and opens the card from a click up in the letters, where a strip target would
+  have missed.
+
+### Fixed
+
+- **Marks stayed where the text used to be when the compose window resized.**
+  Gmail grows a Cc/Bcc row while the recipient field has focus and collapses it
+  on blur; the body moves by the height of that row, the window never resizes,
+  and the only thing that had ever triggered a re-measure was the window
+  `resize` event or a scroll. Marks are viewport-positioned, so they were left
+  floating a row's height away from the words they belong to (`recieve` stayed
+  at y=210 while the word moved to y=247 in the fixture). Nothing re-checks the
+  text for this: the geometry of the editor's own box is now what the overlay
+  follows.
+- **An open suggestion card now follows its word** instead of being closed (or
+  left behind) by the same reflow. It is re-anchored on the mark that matches
+  the word it was opened for, and keeps pointing at the live issue object so a
+  pick still replaces the right offsets after a re-check.
+- Repainting is no longer skipped for a session whose marks were all scrolled
+  out of view: the test was `session.marked`, which is `false` for an editor
+  with issues that are currently off-screen, so scrolling back never restored
+  the squiggles.
 
 ## [0.2.0] — every unmatched word is underlined
 

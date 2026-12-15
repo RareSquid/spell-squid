@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <title>Context checks fixture</title>
+  <style>
+    body { margin: 0; font: 14px/1.5 Arial, sans-serif; background: #f6f8fc; }
+    .window { width: 720px; margin: 24px auto; background: #fff; border: 1px solid #dadce0; border-radius: 8px; }
+    .bar { padding: 10px 14px; border-bottom: 1px solid #eee; font-size: 13px; color: #444; }
+    .Am { min-height: 220px; padding: 10px 14px; font: 14px/1.55 Arial, sans-serif; outline: none; }
+  </style>
+</head>
+<body>
+  <div class="window">
+    <div class="bar">New Message</div>
+    <div class="Am Al editable" contenteditable="true" role="textbox"
+         aria-label="Message Body" spellcheck="true" tabindex="1">
+      <div>Its a lovely day and your welcome to stay.</div>
+      <div>Better then before, the affect was huge.</div>
+      <div>I will loose the game and practice piano.</div>
+      <div>A apple a day. An dog. i went to the store.</div>
+      <div>Hello. world is round.</div>
+      <div>A driving license and the software license.</div>
+      <div>The cat sat on the
+the mat.</div>
+    </div>
+  </div>
+  <script>
+    window.__inputEvents = [];
+    document.addEventListener('input', (event) => {
+      window.__inputEvents.push({ type: event.inputType, data: event.data });
+    }, true);
+  </script>
+</body>
+</html>

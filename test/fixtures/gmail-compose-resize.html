@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <title>Gmail compose resize fixture</title>
+  <style>
+    body { margin: 0; font: 14px/1.5 Arial, sans-serif; background: #f6f8fc; }
+    .window { width: 720px; margin: 24px auto; background: #fff; border: 1px solid #dadce0; border-radius: 8px; }
+    .bar { padding: 10px 14px; border-bottom: 1px solid #eee; font-size: 13px; color: #444; }
+    .to { width: 100%; box-sizing: border-box; border: 0; border-bottom: 1px solid #eee; padding: 10px 14px; font: 13px/1.4 Arial, sans-serif; }
+    /* Gmail grows a Cc/Bcc row while the recipient field has focus and
+       collapses it on blur. Everything below moves; nothing resizes, so no
+       window `resize` event ever fires. */
+    .extra { display: none; padding: 9px 14px; border-bottom: 1px solid #eee; font: 13px/1.4 Arial, sans-serif; color: #444; }
+    .window.recipients-open .extra { display: block; }
+    .subject { width: 100%; box-sizing: border-box; border: 0; border-bottom: 1px solid #eee; padding: 10px 14px; font: 13px/1.4 Arial, sans-serif; }
+    .Am { min-height: 220px; padding: 10px 14px; font: 14px/1.55 Arial, sans-serif; outline: none; }
+  </style>
+</head>
+<body>
+  <div class="window">
+    <div class="bar">New Message</div>
+    <!-- Not part of this check: the recipient field is a site-managed field. -->
+    <input class="to" aria-label="To recipients" spellcheck="false" value="Sarah Connor">
+    <div class="extra" aria-hidden="true">Cc&nbsp; Bcc&nbsp;</div>
+    <input class="subject" name="subjectbox" aria-label="Subject" spellcheck="true" value="Quarterly breif figures">
+    <div class="Am Al editable LW-avf" contenteditable="true" role="textbox"
+         aria-label="Message Body" spellcheck="true" tabindex="1">
+      <div>Hi Sarah,</div>
+      <div><br></div>
+      <div>I <span id="w-recieve">recieve</span> the <span id="w-color">color</span> report.</div>
+      <div>Please <span id="w-definately">definately</span> send it.</div>
+    </div>
+  </div>
+  <script>
+    // A plain click-off: focus leaves the recipient field and the row collapses.
+    const compose = document.querySelector('.window');
+    const to = document.querySelector('.to');
+    to.addEventListener('focus', () => compose.classList.add('recipients-open'));
+    to.addEventListener('blur', () => compose.classList.remove('recipients-open'));
+
+    window.__inputEvents = [];
+    document.addEventListener('input', (event) => {
+      window.__inputEvents.push({ type: event.inputType, data: event.data });
+    }, true);
+  </script>
+</body>
+</html>

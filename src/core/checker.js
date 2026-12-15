@@ -1,4 +1,7 @@
 import nspell from 'nspell';
+import { neighbours, hasConfidentNeighbour, matchCase, rank } from './suggest.js';
+import { contextIssue } from './context.js';
+import { endsSentence, capitalisationIssue, articleIssue } from './grammar.js';
 
 /* --------------------------------------------------------------------------
  * Australian English spelling verdicts.
@@ -110,7 +113,7 @@ export class SpellSquid {
   auForm(word) {
     const au = this.variants.get(word.toLowerCase());
     if (!au) return null;
-    return /^\p{Lu}/u.test(word) ? au[0].toUpperCase() + au.slice(1) : au;
+    return matchCase(word, au);
   }
 
   /* ---------------------------------------------------------------- words */
@@ -172,7 +175,13 @@ export class SpellSquid {
     // Unknown, but shaped like a name (Sarah), an abbreviation (EBITDA) or a
     // product (iPhone). Nothing is silently ignored — these are underlined —
     // but suggesting "Umber" for "Uber" is noise, so they carry no suggestions.
-    if (CAPS.test(word) || UPPER_AFTER_FIRST.test(word) || /^\p{Lu}/u.test(word)) return 'unknown';
+    if (CAPS.test(word) || UPPER_AFTER_FIRST.test(word) || /^\p{Lu}/u.test(word)) {
+      // A capitalised word one confident typo-edit from the dictionary is a
+      // misspelling, not a name: "Recieve" at the start of a sentence used to
+      // get an empty card. "Uber" → "Umber" is a distant substitution, so it
+      // stays unknown.
+      return hasConfidentNeighbour(this.spell, word) ? 'bad' : 'unknown';
+    }
     return 'bad';
   }
 
@@ -203,106 +212,190 @@ export class SpellSquid {
     const key = `${word}\u0000${limit}`;
     const hit = this.suggestions.get(key);
     if (hit) return hit;
-    let list = this.spell.suggest(word) ?? [];
-    if (!list.length && word.includes('-')) {
-      // "pre-aproved" → suggest the bad part alone, keep the rest.
-      const parts = word.split('-');
-      const fixed = parts.map((p) => {
-        if (p.length === 1 || this.spell.correct(p) || COMPOUND_PARTS.has(p.toLowerCase())) return p;
-        return this.spell.suggest(p)[0] ?? p;
-      });
-      const joined = fixed.join('-');
-      if (joined !== word) list = [joined];
-    }
+
     const lower = word.toLowerCase();
     const out = [];
     const seen = new Set();
+    const push = (text) => {
+      const k = text.toLowerCase();
+      if (k === lower || seen.has(k)) return false;
+      seen.add(k);
+      out.push(matchCase(word, text));
+      return true;
+    };
+
     // The Australian form of a known US spelling leads every suggestion list:
     // "maneuver" alone would otherwise suggest "makeover".
     const au = this.auForm(word);
-    if (au && au.toLowerCase() !== lower) {
-      out.push(au);
-      seen.add(au.toLowerCase());
-    }
+    if (au) push(au);
+
     // A lowercase misspelling should not be answered with a capitalised
     // neighbour ("color" → "Colo") when better candidates exist.
     const wantsLower = /^\p{Ll}/u.test(word);
     const capitals = [];
-    for (const s of list) {
-      const k = s.toLowerCase();
-      if (k === lower || seen.has(k)) continue;
-      seen.add(k);
-      if (wantsLower && /^\p{Lu}/u.test(s)) {
-        capitals.push(s);
-        continue;
-      }
-      out.push(s);
-      if (out.length >= limit) break;
+    const add = (text) => {
+      if (out.length >= limit) return;
+      if (wantsLower && /^\p{Lu}/u.test(text)) { capitals.push(text); return; }
+      push(text);
+    };
+
+    // Our own candidate generation: nspell's suggester misses adjacent
+    // transpositions ("teh" → "the") and whole classes of two-edit typos.
+    for (const entry of rank(word, neighbours(this.spell, word, { deep: true }))) {
+      add(entry.text);
     }
+
+    // nspell still contributes affix-derived forms our generator cannot reach
+    // ("basic's"), and covers anything the edit sweep missed.
+    if (out.length < limit) {
+      for (const text of this.spell.suggest(word) ?? []) add(text);
+    }
+
+    // Hyphenated compounds: fix the bad part, keep the rest.
+    if (out.length < limit && (word.includes('-') || word.includes('\u2011'))) {
+      const parts = word.split(/[-\u2011]/);
+      const fixed = parts.map((part) => {
+        const low = part.toLowerCase();
+        if (part.length === 1 || this.spell.correct(part) || COMPOUND_PARTS.has(low)) return part;
+        const best = rank(part, neighbours(this.spell, part))[0];
+        return best ? matchCase(part, best.text) : part;
+      });
+      const joined = fixed.join('-');
+      if (joined !== word) add(joined);
+    }
+
     if (out.length < 2) {
-      for (const s of capitals) {
-        out.push(s);
+      for (const text of capitals) {
         if (out.length >= limit) break;
+        push(text);
       }
     }
+
     if (this.suggestions.size > MAX_CACHE) this.suggestions.clear();
-    this.suggestions.set(key, out);
-    return out;
+    const result = out.slice(0, limit);
+    this.suggestions.set(key, result);
+    return result;
   }
 
   /* ---------------------------------------------------------------- text */
 
   /**
    * @param {string} text
-   * @param {{repeated?: boolean}} [opts]
-   * @returns {Array<{start:number,end:number,word:string,kind:'spelling'|'repeated',suggestions:string[]}>}
+   * @param {{repeated?: boolean, previous?: {lastWord?: string, sentenceEnded?: boolean}}} [opts]
+   *   `previous` carries the trailing state of the block before this one, so a
+   *   sentence (or a repeated word) that crosses a <br> or a <div> is seen.
+   * @returns {Array<{start:number,end:number,word:string,kind:string,suggestions:string[]}>}
    */
-  checkText(text, { repeated = true } = {}) {
+  checkText(text, { repeated = true, previous = null } = {}) {
     if (!text) return [];
     const masked = maskRanges(text);
     const issues = [];
-    let prev = null;
 
+    // Tokenise once: the context rules need each word's neighbours, and the
+    // spelling pass needs the same tokens. Masked spans and digit runs are not
+    // words and break the neighbour chain.
+    const tokens = [];
     for (const m of text.matchAll(WORD_RE)) {
       const word = m[0];
       const start = m.index;
       const end = start + word.length;
       if (inRanges(start, end, masked) || continuesRun(text, start)) {
-        prev = null;
+        tokens.push(null);
         continue;
       }
-      const verdict = this.verdict(word);
+      tokens.push({ word, start, end, lower: word.toLowerCase(), verdict: this.verdict(word) });
+    }
+
+    const accepts = (word) => this.verdict(word) === 'good';
+    // Capitalisation is decided inside the block, after sentence punctuation.
+    // A block's first word is not assumed to start a sentence: email lines and
+    // list items routinely continue one ("had had enough" on its own line), and
+    // flagging those would be noise. The pronoun "i" is always capitalised.
+    let sentenceStart = false;
+    let prev = previous && previous.lastWord
+      ? { word: previous.lastWord, lower: previous.lastWord.toLowerCase(), start: -1, end: -1 }
+      : null;
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (!token) { prev = null; sentenceStart = false; continue; }
+      const { word, start, end, verdict } = token;
+      const next = tokens[i + 1];
+
       if (verdict === 'bad') {
-        const auForm = this.auForm(word);
-        issues.push({
-          start,
-          end,
-          word,
-          kind: 'spelling',
-          auForm,
-          suggestions: this.suggest(word),
+        const issue = { start, end, word, kind: 'spelling', auForm: this.auForm(word) };
+        // Suggestion search is the expensive part of checking and only the
+        // card needs it. Compute it when something reads it, not on every
+        // keystroke-driven re-check of the whole editor.
+        Object.defineProperty(issue, 'suggestions', {
+          enumerable: true,
+          get: () => this.suggest(word),
         });
+        issues.push(issue);
       } else if (verdict === 'unknown') {
         // Not in the dictionary and not something we can suggest for. It still
         // gets a squiggle: an unmatched word is never silently accepted.
         issues.push({ start, end, word, kind: 'unknown', suggestions: [] });
-      } else if (verdict === 'good' && repeated && prev) {
-        const gap = text.slice(prev.end, start);
-        if (/^\s+$/.test(gap) && prev.word.toLowerCase() === word.toLowerCase()
-            && !ALLOWED_REPEATS.has(word.toLowerCase())) {
-          issues.push({
-            start,
-            end,
-            word,
-            kind: 'repeated',
-            suggestions: [],
-            previous: { start: prev.start, end: prev.end },
-          });
+      } else if (verdict === 'good' || verdict === 'skip') {
+        // Single-letter words ("a", "an", "I", "i") are skipped by the spelling
+        // pass but still take part in article agreement and capitalisation.
+        if (repeated && prev && verdict === 'good') {
+          // A cross-block previous word has no offsets in this block; the
+          // boundary itself is the whitespace, so the repeat still counts.
+          const gap = prev.end >= 0 ? text.slice(prev.end, start) : ' ';
+          if (/^\s+$/.test(gap) && prev.lower === token.lower
+              && !ALLOWED_REPEATS.has(token.lower)) {
+            issues.push({
+              start, end, word, kind: 'repeated', suggestions: [],
+              previous: prev.end >= 0 ? { start: prev.start, end: prev.end } : null,
+            });
+          }
+        }
+        // Word choice: only for words the dictionary accepts, so a flag is
+        // about which word was meant, not how it was spelled.
+        if (verdict === 'good') {
+          const context = contextIssue(token, prev ? prev.lower : null, next ? next.lower : null, accepts);
+          if (context) issues.push(context);
+        }
+        // Sentence capitalisation and the pronoun "i".
+        const caps = capitalisationIssue(token, sentenceStart);
+        if (caps) issues.push(caps);
+        // Article agreement: only judge a following word the dictionary knows,
+        // so a name or an unknown token never triggers a false "an".
+        if (next && next.verdict === 'good') {
+          const article = articleIssue(token, next.word);
+          if (article) issues.push(article);
         }
       }
-      prev = verdict === 'skip' ? null : { word, start, end };
+      // The neighbour chain tracks every real word, including single letters
+      // ("A lose cable") and unknown names: a context rule needs to see the
+      // determiner even though "A" is too short to spell-check. Only a masked
+      // span or a digit run breaks the chain.
+      prev = token;
+      // A sentence ends at the next word's start: the text before it carries
+      // the boundary punctuation and any abbreviation ("e.g.", "etc."), while
+      // the next word's own letters are never included.
+      sentenceStart = next ? endsSentence(text, next.start) : false;
     }
     return issues;
+  }
+
+  /**
+   * Trailing state of a block, to hand to the next block's checkText so a
+   * sentence or a repeated word crossing the boundary is not lost.
+   * @param {string} text
+   * @returns {{lastWord: string|null, sentenceEnded: boolean}}
+   */
+  trailingContext(text) {
+    if (!text) return { lastWord: null, sentenceEnded: false };
+    const masked = maskRanges(text);
+    let lastWord = null;
+    for (const m of text.matchAll(WORD_RE)) {
+      const start = m.index;
+      const end = start + m[0].length;
+      if (inRanges(start, end, masked) || continuesRun(text, start)) continue;
+      lastWord = m[0];
+    }
+    return { lastWord, sentenceEnded: endsSentence(text, text.length) };
   }
 
   /** Words in `text` plus how many were tested — used for the popup counters. */

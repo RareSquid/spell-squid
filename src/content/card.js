@@ -70,10 +70,15 @@ export class SuggestionCard {
   show({ issue, anchor }) {
     this.issue = issue;
     const repeated = issue.kind === 'repeated';
-    this.labelEl.textContent = repeated
-      ? 'Repeated word'
-      : issue.kind === 'unknown' ? 'Not in dictionary'
-        : issue.auForm ? 'American spelling' : 'Spelling';
+    const LABELS = {
+      repeated: 'Repeated word',
+      unknown: 'Not in dictionary',
+      context: 'Wrong word?',
+      capitalisation: 'Capitalisation',
+      article: 'Article',
+    };
+    this.labelEl.textContent = LABELS[issue.kind]
+      ?? (issue.auForm ? 'American spelling' : 'Spelling');
     this.wordEl.textContent = issue.word;
     this.wordEl.title = issue.word;
 
@@ -118,6 +123,12 @@ export class SuggestionCard {
     button.dataset.action = name;
     button.textContent = text;
     return button;
+  }
+
+  /** Move an open card when the word it points at has moved. */
+  reposition(anchor) {
+    if (this.el.hidden) return;
+    this.#position(anchor);
   }
 
   #position(anchor) {

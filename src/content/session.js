@@ -53,9 +53,18 @@ export class EditorSession {
       for (const issue of checker.checkText(text)) issues.push(issue);
     } else {
       this.blocks = collectBlocks(this.el);
+      // Carry the trailing state of each block into the next so a repeated
+      // word or a sentence that crosses a <br>/<div> boundary is not lost.
+      let previous = null;
       for (const block of this.blocks) {
         words += checker.countWords(block.text);
-        for (const issue of checker.checkText(block.text)) issues.push({ ...issue, block });
+        // Assign, never spread: a spread would evaluate the lazy `suggestions`
+        // getter and put the expensive search back on the typing path.
+        for (const issue of checker.checkText(block.text, { previous })) {
+          issue.block = block;
+          issues.push(issue);
+        }
+        previous = checker.trailingContext(block.text);
       }
     }
 
