@@ -1,0 +1,8 @@
+{
+  "name": "spell-squid-signing-tool",
+  "private": true,
+  "description": "Pins web-ext and its whole dependency tree for the signing job in release.yml.",
+  "dependencies": {
+    "web-ext": "10.10.0"
+  }
+}

@@ -8,6 +8,7 @@
     "gecko": {
       "id": "spell-squid@raresquid.github.io",
       "strict_min_version": "140.0",
+      "update_url": "https://github.com/RareSquid/spell-squid/releases/latest/download/updates.json",
       "data_collection_permissions": {
         "required": ["none"]
       }

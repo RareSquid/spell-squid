@@ -17,7 +17,7 @@
     "test:unit": "node --test \"test/unit/**/*.test.mjs\"",
     "test:e2e": "npm run build && node test/e2e/run.mjs && node test/e2e/addon.mjs",
     "shots": "node test/e2e/screenshots.mjs",
-    "lint": "npx -y web-ext@8 lint --source-dir dist --output text",
+    "lint": "npx -y web-ext@8 lint --self-hosted --source-dir dist --output text",
     "firefox": "npm run build && npx -y web-ext@8 run --source-dir dist",
     "package": "npm run build && npx -y web-ext@8 build --source-dir dist --artifacts-dir dist --overwrite-dest"
   },

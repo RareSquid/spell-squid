@@ -1,0 +1,130 @@
+# Signs and publishes a self-hosted (unlisted) release when a v* tag is pushed.
+#
+# Secrets: AMO_JWT_ISSUER and AMO_JWT_SECRET live in the `release` environment,
+# not in the repository secrets, and reach exactly one step. Third-party build
+# and test code runs in `build`, which has no secrets and a read-only token.
+# Keep it that way: never add a pull_request trigger, a debug/verbose flag or
+# `set -x` here. Actions are pinned to commits because tags can be moved.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Tag must match package.json
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: npx playwright install --with-deps firefox
+      - run: npm test
+      - run: npm run build
+      - run: npm run lint
+      # Tracked files only, so nothing untracked can reach Mozilla.
+      - run: git archive --format=zip --output=source.zip HEAD
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: |
+            dist/
+            source.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/signing
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --prefix .github/signing
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: unsigned
+      # The only step that can see the Mozilla keys.
+      - name: Sign with Mozilla
+        run: >
+          .github/signing/node_modules/.bin/web-ext sign
+          --no-config-discovery
+          --no-input
+          --channel=unlisted
+          --source-dir=unsigned/dist
+          --artifacts-dir=signed
+          --upload-source-code=unsigned/source.zip
+          --approval-timeout=900000
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: signed/*.xpi
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: signed
+      - name: Write the update manifest
+        run: |
+          mv signed/*.xpi spell-squid.xpi
+          unzip -p spell-squid.xpi manifest.json > manifest.json
+          test "v$(jq -r .version manifest.json)" = "$GITHUB_REF_NAME"
+          hash="$(sha256sum spell-squid.xpi | cut -d' ' -f1)"
+          link="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/spell-squid.xpi"
+          jq --arg link "$link" --arg hash "sha256:$hash" '
+            .version as $version
+            | .browser_specific_settings.gecko as $gecko
+            | {addons: {($gecko.id): {updates: [{
+                version: $version,
+                update_link: $link,
+                update_hash: $hash,
+                applications: {gecko: {strict_min_version: $gecko.strict_min_version}}
+              }]}}}' manifest.json > updates.json
+      - name: Publish the release
+        run: >
+          gh release create "$GITHUB_REF_NAME" spell-squid.xpi updates.json
+          --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -9,6 +9,12 @@ match `package.json` and carry no release date or compare links until they do.
 
 ## [Unreleased]
 
+### Added
+
+- **Automatic updates.** Releases are signed by Mozilla (unlisted), hosted on GitHub
+  Releases, and picked up by Firefox through `update_url`. Installs of 0.3.0 need one
+  manual update first.
+
 ## [0.3.0] — the caret lands in flagged words, and the checker reads context
 
 ### Security

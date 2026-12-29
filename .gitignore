@@ -4,3 +4,16 @@ test/e2e/artifacts/
 *.xpi
 *.zip
 .DS_Store
+
+# Credentials and signing output: never commit
+.env
+.env.*
+.envrc
+.npmrc
+.web-ext-config.*
+web-ext-config.*
+.amo-upload-uuid
+web-ext-artifacts/
+*.pem
+*.key
+updates.json
