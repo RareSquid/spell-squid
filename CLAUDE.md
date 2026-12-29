@@ -2,7 +2,7 @@
 
 Firefox MV3 extension: Australian English spelling, word-choice, capitalisation and article checks in any text field, built around Gmail's compose window. Plain ES modules bundled by esbuild; `nspell` + en_AU Hunspell dictionary; no background script, no network. Firefox ≥ 140.
 
-**Gmail compatibility is the hard requirement.** It took a lot of work; do not change discovery, replacement or layout-following without running both e2e scripts. The fixtures model Gmail; only a manual pass (README → Verification) proves the real site.
+**Gmail compatibility is the hard requirement.** It took a lot of work; do not change discovery, replacement or layout-following without running both e2e scripts. The fixtures model Gmail; only a manual pass (`docs/development.md`) proves the real site.
 
 ## Commands
 
@@ -11,7 +11,8 @@ Firefox MV3 extension: Australian English spelling, word-choice, capitalisation 
 - Fast e2e: run `node test/e2e/run.mjs --shard=N/3` for N=1..3 in parallel plus `node test/e2e/addon.mjs`; `run.mjs "text"` filters by name
 - `npm run lint` (`web-ext lint` on `dist/`, must be 0/0/0) · `npm run package`
 - Load: `about:debugging` → This Firefox → Load Temporary Add-on → `dist/manifest.json`
-- No Node on PATH? `bun scripts/build.mjs`; `deno test --no-check -A --node-modules-dir=manual test/unit/*.test.mjs`; `deno run -A --node-modules-dir=manual test/e2e/run.mjs`; `bunx web-ext@8 lint --source-dir dist`
+- Release: `UPDATE-WORKFLOW.md` (a pushed `v*` tag signs and publishes; never tag or push one unasked)
+- No Node on PATH? `bun scripts/build.mjs`; `deno test --no-check -A --node-modules-dir=manual test/unit/*.test.mjs`; `deno run -A --node-modules-dir=manual test/e2e/run.mjs`; `bunx web-ext@8 lint --self-hosted --source-dir dist`
 - No formatter or ESLint configured: 2-space, single quotes, semicolons, ~110 columns
 
 ## Map
