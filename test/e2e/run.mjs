@@ -821,6 +821,55 @@ try {
     await page.close();
   });
 
+  await test('field marks line up with their words inside padding and borders', async () => {
+    const page = await open('fields.html');
+    await waitForMarks(page, 3);
+    for (const id of ['tall', 'boxed']) {
+      const { mark, word } = await page.evaluate(async (fieldId) => {
+        const field = document.getElementById(fieldId);
+        field.style.cssText += ';padding:6px 20px 6px 34px;border:5px solid;text-align:left;text-indent:0;letter-spacing:0';
+        field.value = 'We recieve it';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((resolve) => { setTimeout(resolve, 700); });
+        const session = window.__spellSquid.state.sessions.get(field);
+        const { el } = window.__spellSquid.state.overlay.groups.get(session);
+        const box = el.firstElementChild.getBoundingClientRect();
+        const pen = document.createElement('canvas').getContext('2d');
+        const style = getComputedStyle(field);
+        pen.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const left = field.getBoundingClientRect().left + 5 + 34 + pen.measureText('We ').width;
+        // A mark is padded by 2px on each side of its word.
+        return {
+          mark: { left: box.left + 2, right: box.right - 2 },
+          word: { left, right: left + pen.measureText('recieve').width },
+        };
+      }, id);
+      for (const edge of ['left', 'right']) {
+        assert.ok(Math.abs(mark[edge] - word[edge]) <= 2, `${id}: ${edge} edge at ${mark[edge]}, word at ${word[edge]}`);
+      }
+    }
+    await page.close();
+  });
+
+  await test('typing in a field never searches for suggestions', async () => {
+    const page = await open('fields.html');
+    await waitForMarks(page, 3);
+    const { searches, issues } = await page.evaluate(async () => {
+      const checker = window.__spellSquid.getChecker();
+      const suggest = checker.suggest.bind(checker);
+      let count = 0;
+      checker.suggest = (...input) => { count += 1; return suggest(...input); };
+      const field = document.getElementById('boxed');
+      field.value = 'I recieve seperate reports';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((resolve) => { setTimeout(resolve, 700); });
+      return { searches: count, issues: window.__spellSquid.state.sessions.get(field).issues.length };
+    });
+    assert.equal(issues, 2);
+    assert.equal(searches, 0, `${searches} searches ran while typing`);
+    await page.close();
+  });
+
   await test('a word is never replaced after the text under it changed', async () => {
     const page = await open('gmail-compose.html');
     await waitForMarks(page, 6);

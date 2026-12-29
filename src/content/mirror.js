@@ -34,12 +34,24 @@ export function measureFieldSpans(field, text, spans, container) {
     + 'contain:layout;overflow-wrap:break-word;';
   for (const prop of COPIED) mirror.style[prop] = style[prop];
   mirror.style.whiteSpace = multiline ? 'pre-wrap' : 'pre';
-  mirror.style.width = `${field.clientWidth - px(style.paddingLeft) - px(style.paddingRight)}px`;
+  // Firefox counts an <input>'s padding in clientLeft and leaves it out of
+  // clientWidth, so its inner box comes from the border box. A <textarea> needs
+  // clientWidth, which leaves out the scrollbar.
+  const box = field.getBoundingClientRect();
+  const border = {
+    left: px(style.borderLeftWidth),
+    top: px(style.borderTopWidth),
+    x: px(style.borderLeftWidth) + px(style.borderRightWidth),
+    y: px(style.borderTopWidth) + px(style.borderBottomWidth),
+  };
+  const innerWidth = multiline ? field.clientWidth : box.width - border.x;
+  mirror.style.width = `${innerWidth - px(style.paddingLeft) - px(style.paddingRight)}px`;
 
   const holders = [];
   let cursor = 0;
   const ordered = spans
-    .map((span, index) => ({ ...span, index }))
+    // Never spread a span: it is an issue, and its `suggestions` getter is slow.
+    .map(({ start, end }, index) => ({ start, end, index }))
     .sort((a, b) => a.start - b.start);
   for (const { start, end, index } of ordered) {
     if (start < cursor) {
@@ -58,11 +70,10 @@ export function measureFieldSpans(field, text, spans, container) {
 
   try {
     const origin = mirror.getBoundingClientRect();
-    const box = field.getBoundingClientRect();
     // A single-line field centres its text in whatever height it is given.
-    const centring = multiline ? 0 : (field.clientHeight - mirror.clientHeight) / 2;
-    const dx = box.left + field.clientLeft - origin.left - field.scrollLeft;
-    const dy = box.top + field.clientTop - origin.top - field.scrollTop + centring;
+    const centring = multiline ? 0 : (box.height - border.y - mirror.clientHeight) / 2;
+    const dx = box.left + border.left - origin.left - field.scrollLeft;
+    const dy = box.top + border.top - origin.top - field.scrollTop + centring;
     for (const { holder, index } of holders) {
       result[index] = [...holder.getClientRects()]
         .filter((rect) => rect.width >= 1 && rect.height >= 1)

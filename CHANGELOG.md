@@ -41,6 +41,8 @@ match `package.json` and carry no release date or compare links until they do.
 - Correct words built from an `-ise` verb, such as `demonisation`, are no longer underlined.
 - A capitalised American word such as `Behavior` no longer opens a card with no suggestions.
 - American spellings the dictionary wrongly accepted, such as `groveled`, are now flagged.
+- Underlines in Gmail's subject line and other padded text fields sit under their words.
+- Typing in a text field no longer slows down as misspellings build up.
 - The word after initials, as in `the U.S. office`, is no longer asked to start with a capital.
 
 ## [0.3.0] — the caret lands in flagged words, and the checker reads context
