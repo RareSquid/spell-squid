@@ -4,11 +4,12 @@ All notable changes to spell-squid. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Nothing here has been tagged, released or published: there is no remote, no tag
-and no signed build, so the version headings exist to match `package.json` and
-carry no release date or compare links until they do.
+Nothing here has been tagged, signed or published, so the version headings exist to
+match `package.json` and carry no release date or compare links until they do.
 
 ## [Unreleased]
+
+## [0.3.0] — the caret lands in flagged words, and the checker reads context
 
 ### Security
 
