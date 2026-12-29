@@ -87,9 +87,9 @@ const COPULAS = words("is are was were am be been isn't aren't wasn't weren't i'
 /* Words that show a phrase has ended, so what came before it was complete. */
 const CLOSERS = words('but because to when if that so since although though');
 
-/* "tire" is a noun after these. "this", "that" and "her" are out: "this tires
- * me", "let her tire herself out". */
-const TYRE_BEFORE_LIST = 'a the my your our their its flat spare new old front rear back car truck bike bicycle tractor '
+/* "tire" is a noun after these. "this", "that", "her", "old" and "back" are out:
+ * "this tires me", "let her tire herself out", "the old tire easily", "my back tires". */
+const TYRE_BEFORE_LIST = 'a the my your our their its flat spare new front rear car truck bike bicycle tractor '
   + 'trailer winter snow burst punctured';
 const TYRE_BEFORE = words(TYRE_BEFORE_LIST);
 
@@ -180,27 +180,28 @@ const RULES = [
   { word: 'check', replacement: 'cheque', before: words('blank'), last: true },
   { word: 'check', replacement: 'cheque', before: words('by'), behind: words('pay paid payment payments paying'), last: true },
   { word: 'check', replacement: 'cheque', before: CHEQUE_OWNERS, behind: words('cash cashed cashing deposit deposited depositing') },
-  { word: 'meters', replacement: 'metres', after: words('tall deep wide high long away apart squared') },
+  { word: 'meters', replacement: 'metres', notBefore: words('the these those gas water power parking smart'), after: words('tall deep wide high long away apart squared') },
   { word: 'meters', replacement: 'metres', after: words('per'), then: words('second minute hour') },
   { word: 'meters', replacement: 'metres', before: words('square cubic') },
   { word: 'meter', replacement: 'metre', before: words('square cubic') },
   ...STOREY_COUNTS.map((count) => ({ word: `${count}-story`, replacement: `${count}-storey`, after: BUILDINGS })),
 
   // to / too
-  { word: 'to', replacement: 'too', before: words('way'), after: words('much many late early long expensive hard big small far difficult') },
+  { word: 'to', replacement: 'too', before: words('way'),
+    behind: words("is are was were be been it's that's there's he's she's i'm you're we're they're"), after: words('much many late early long expensive hard big small far difficult') },
   { word: 'to', replacement: 'too', before: words("is are was were be it's that's i'm you're we're they're"),
     after: words('late early expensive difficult big small far much'), nextLast: true },
   // where / were
   { word: 'were', replacement: 'where', after: words('is are'), first: true },
   { word: 'where', replacement: 'were', before: words('they we'), after: words('going supposed able told asked given trying looking hoping planning') },
   // led, passed, gone
-  { word: 'lead', replacement: 'led', before: words('has have had was were been'), after: words('by') },
+  { word: 'lead', replacement: 'led', before: words('has have had was were been'), after: words('by'), notThen: words('weight mass volume') },
   { word: 'lead', replacement: 'led', before: words('has have had'), after: words('to') },
   { word: 'past', replacement: 'passed', before: words('has have had'), after: words('away by') },
-  { word: 'passed', replacement: 'past', before: words('half') },
-  { word: 'went', replacement: 'gone', before: words("have has had i've you've we've they've could've should've would've") },
+  { word: 'passed', replacement: 'past', before: words('half'), after: words('one two three four five six seven eight nine ten eleven twelve') },
+  { word: 'went', replacement: 'gone', before: words("have has had i've you've we've they've could've should've would've"), notAfter: words('missing') },
   // one word or two
-  { word: 'apart', replacement: 'a part', after: words('of') },
+  { word: 'apart', replacement: 'a part', after: words('of'), notThen: words('course') },
   { word: 'everyday', replacement: 'every day', last: true,
     notBefore: words('the a an of in for to from and or as is are was were your my our their his her its very so more most') },
   // set phrases
@@ -212,9 +213,8 @@ const RULES = [
   { word: 'wreck', replacement: 'wreak', after: words('havoc') },
   { word: 'say', replacement: 'se', before: words('per') },
   { word: 'intensive', replacement: 'intents and', before: words('all'), after: words('purposes') },
-  { word: 'principal', replacement: 'principle', before: words('in'), last: true },
+  { word: 'principal', replacement: 'principle', before: words('in'), behind: words('agree agreed agrees correct possible'), last: true },
   { word: 'stationary', replacement: 'stationery', before: words('office') },
-  { word: 'quiet', replacement: 'quite', before: words('been is was are were'), after: words('a'), then: words('few') },
   { word: 'women', replacement: 'woman', before: words('a another'), after: words('who is was has with') },
   { word: 'women', replacement: 'woman', before: words('a another'), last: true },
 ];

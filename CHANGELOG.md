@@ -12,8 +12,7 @@ match `package.json` and carry no release date or compare links until they do.
 ### Added
 
 - **Automatic updates.** Releases are signed by Mozilla (unlisted), hosted on GitHub
-  Releases, and picked up by Firefox through `update_url`. Installs of 0.3.0 need one
-  manual update first.
+  Releases, and picked up by Firefox through `update_url`.
 - **American spellings are recognised by rule, not only by list.** Derived forms such as
   `reorganizing`, `unfavorable`, `counselors`, `pediatrician` and `hemorrhage` now lead with
   the Australian spelling, as do possessives (`neighbor's`) and compounds (`color-coded`).
@@ -28,6 +27,8 @@ match `package.json` and carry no release date or compare links until they do.
 
 ### Changed
 
+- **New add-on ID.** Firefox treats this as a separate add-on from 0.3.0, so remove 0.3.0
+  first. Its personal dictionary does not carry over.
 - **Better first suggestions.** Doubled letters, plurals and typos inside American spellings
   now find the intended word (`carefull`, `potatos`, `organizaton`). A split into two words
   only leads when people really join that pair, and vulgar words are never suggested.

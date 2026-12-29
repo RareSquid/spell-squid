@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { SpellSquid } from '../../src/core/checker.js';
+import { CONTEXT_RULES } from '../../src/core/context.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const source = (name) => readFileSync(join(root, 'dict', name), 'utf8');
@@ -103,6 +104,19 @@ const CORRECT = [
   'A quiet street.',
   'It was quiet all day.',
   'A women-only gym.',
+  'The way to many hearts is food.',
+  'It is the best way to early retirement.',
+  'It is a long way to big cities.',
+  'The first half passed quickly.',
+  'It has been quiet a few days.',
+  'There was a reduction in principal.',
+  'We were worlds apart of course.',
+  'The sample was lead by weight.',
+  'The old tire easily.',
+  'My back tires quickly.',
+  'The keys they have went missing.',
+  'The meters away from the road are old.',
+  'It is not wrong per se.',
   'The women who came.',
   'The rope was payed out slowly.',
   'The program and the programme are both fine.',
@@ -137,6 +151,7 @@ test('real mistakes the dictionary cannot see are caught', () => {
     'Fifty square meters.': 'context:meters→metres',
     'A two-story house.': 'context:two-story→two-storey',
     'There are way to many.': 'context:to→too',
+    'He came at half passed three.': 'context:passed→past',
     'It is to late.': 'context:to→too',
     'Were is the file?': 'context:Were→Where',
     'They where going home.': 'context:where→were',
@@ -156,6 +171,14 @@ test('real mistakes the dictionary cannot see are caught', () => {
     'We are loosing money.': 'context:loosing→losing',
   };
   for (const [text, want] of Object.entries(cases)) assert.deepEqual(flags(text), [want], text);
+});
+
+test('a rule never offers a word the checker then flags', () => {
+  for (const { word, replacement } of CONTEXT_RULES) {
+    for (const part of replacement.split(' ')) {
+      assert.ok(['good', 'skip'].includes(checker.verdict(part)), `${word} offers ${replacement}`);
+    }
+  }
 });
 
 test('suggestions cover apostrophes, joined words, sounds and names', () => {

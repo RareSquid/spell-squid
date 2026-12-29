@@ -39,8 +39,9 @@ Open this link in Firefox. It always gives the newest version:
 
 <https://github.com/RareSquid/spell-squid/releases/latest/download/spell-squid.xpi>
 
-Version 0.3.0 cannot update itself. Anyone on it must install a newer version from this
-link once.
+Version 0.3.0 cannot update itself, and later versions have a different add-on ID, so
+Firefox treats them as a separate add-on. Anyone on 0.3.0 must remove it, install from this
+link once, and re-add the words in their personal dictionary.
 
 ## If something goes wrong
 
