@@ -11,6 +11,8 @@ their headings carry no release date or compare links.
 
 ## [0.4.0] — automatic updates, and far more American spellings caught
 
+Checked by hand in a real Gmail account.
+
 ### Added
 
 - **Automatic updates.** Releases are signed by Mozilla (unlisted), hosted on GitHub

@@ -37,8 +37,9 @@ on resize events.
 
 ## Manual Gmail check
 
-The automated tests use a copy of Gmail's compose window. Only this proves the real one,
-and **it hasn't been done yet**. Record the result in `CHANGELOG.md`.
+The automated tests use a copy of Gmail's compose window. Only this proves the real one.
+It was last done for 0.4.0. Repeat it after changing how editors are found, measured or edited,
+and record the result in `CHANGELOG.md`.
 
 1. Load `dist/manifest.json` as a temporary add-on and start a new message in Gmail.
 2. Type `I recieve the color report.` Both mistakes are underlined.

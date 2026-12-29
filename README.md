@@ -26,8 +26,8 @@ Open the link in Firefox 140 or later on a computer, and choose **Add**. It upda
 </div>
 
 > [!NOTE]
-> Spell Squid is built around Gmail and tested in Firefox against a copy of Gmail's compose window. It
-> hasn't been through its [full checklist in a real Gmail account](docs/development.md#manual-gmail-check) yet.
+> Spell Squid is built around Gmail. Every release is tested in Firefox against a copy of Gmail's compose
+> window, and 0.4.0 was also [checked by hand in a real Gmail account](docs/development.md#manual-gmail-check).
 
 <table align="center">
   <tr>
