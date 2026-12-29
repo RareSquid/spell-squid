@@ -49,11 +49,15 @@ const VOWELS = new Set(['a', 'e', 'i', 'o', 'u']);
  * keyboard-adjacent or vowel-for-vowel substitution beats a distant one. */
 const COST_TRANSPOSE = 0.45;
 const COST_INDEL = 0.9;
+const COST_DOUBLE = 0.5; // "carefull", "comming", "generaly"
 const COST_ADJACENT = 0.55;
 const COST_VOWEL = 0.7;
 const COST_FAR = 1.0;
 const COST_APOSTROPHE = 0.3; // "dont" → "don't"
-const COST_SPLIT = 0.4; // "alot" → "a lot"
+const COST_SPLIT = -0.6; // "alot" → "a lot"
+const COST_LOOSE_SPLIT = 1.1; // "carefull" → "care full"
+const COST_POSSESSIVE = 1.0; // "potatos" → "potato's"
+const COST_AMERICAN = 0.2; // extra for a typo in an American spelling
 const COST_PROPER = 0.5; // extra for a capitalised answer to a lowercase word
 
 /* Past this length the two-edit sweep costs hundreds of milliseconds and the
@@ -63,6 +67,24 @@ export const MAX_SUGGEST_LENGTH = 24;
 /* The furthest a sound-alike may be from what was typed: "fone" → "phone" is
  * close, but a shared skeleton alone also links "bat" and "beauty". */
 const MAX_PHONETIC_DISTANCE = 3.3;
+
+/* Phrases people really do run together. Any other pair of everyday words is a
+ * coincidence more often than a missing space ("care full", "the if"). */
+const JOINED = new Set(('alot abit infact aswell thankyou eachother incase atleast everytime moreso ofcourse inspite '
+  + 'noone upto infront goodluck goodmorning eventhough allright inorder inbetween highschool').split(' '));
+
+/* After these, 's is "is" or "has". After any other noun it is a possessive,
+ * and "potatos" was aiming at a plural. */
+const TAKES_IS = new Set('it he she that what who where there here how when let'.split(' '));
+
+const CONTRACTIONS = ("aren't can't couldn't didn't doesn't don't hadn't hasn't haven't isn't mightn't mustn't needn't "
+  + "shouldn't wasn't weren't won't wouldn't could've should've would've they're they've they'll you're you've you'll "
+  + "we've").split(' ').map((text) => ({ text, bare: text.replace("'", '') }));
+
+/* Correct words nobody wants offered in place of a typo in a work email. */
+export const NEVER_SUGGEST = new Set(('arse arsehole ass asses bitch bitches bollocks cock cocks cum cumming cums cunt cunts '
+  + 'dick dicks fag fags fuck fucked fucker fucking fucks nigger niggers piss pissed prick pussy retard retards shit '
+  + 'shits shitty slut sluts spastic tit tits twat wank wanker wankers whore whores').split(' '));
 
 const CONTRACTION = /(?:n't|'(?:re|ve|ll|m|d|s))$/;
 
@@ -92,7 +114,9 @@ export function editDistance(a, b) {
     cur[0] = i * COST_INDEL;
     for (let j = 1; j <= n; j += 1) {
       const cost = substitutionCost(a[i - 1], b[j - 1]);
-      let best = Math.min(prev[j] + COST_INDEL, cur[j - 1] + COST_INDEL, prev[j - 1] + cost);
+      const drop = i > 1 && a[i - 1] === a[i - 2] ? COST_DOUBLE : COST_INDEL;
+      const add = j > 1 && b[j - 1] === b[j - 2] ? COST_DOUBLE : COST_INDEL;
+      let best = Math.min(prev[j] + drop, cur[j - 1] + add, prev[j - 1] + cost);
       if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
         best = Math.min(best, prev2[j - 2] + COST_TRANSPOSE);
       }
@@ -184,11 +208,12 @@ function* missingSpaces(lower) {
  *
  * @param {{correct: (word: string) => boolean}} spell
  * @param {string} word
- * @param {{deep?: boolean, soundsLike?: (word: string) => string[]}} [opts]
- *   deep runs the two-edit sweep; soundsLike supplies phonetic candidates
+ * @param {{deep?: boolean, soundsLike?: (word: string) => string[], australian?: (word: string) => string|null}} [opts]
+ *   deep runs the two-edit sweep; soundsLike supplies phonetic candidates;
+ *   australian converts an American spelling, so a typo in one is still found
  * @returns {Array<{text: string, distance: number, confident: boolean}>}
  */
-export function neighbours(spell, word, { deep = false, soundsLike = null } = {}) {
+export function neighbours(spell, word, { deep = false, soundsLike = null, australian = null } = {}) {
   const lower = word.toLowerCase();
   const found = new Map();
   let best = Infinity;
@@ -197,14 +222,16 @@ export function neighbours(spell, word, { deep = false, soundsLike = null } = {}
     if (distance < best) best = distance;
   };
   const consider = (text, confident) => {
-    if (text === lower || text.length < 2) return;
+    if (text === lower || text.length < 2 || NEVER_SUGGEST.has(text)) return;
     const known = found.get(text);
     if (known) {
       if (confident) known.confident = true;
       return;
     }
-    // Each edit changes length by at most one, so this is a true lower bound.
-    const floor = Math.abs(text.length - lower.length) * COST_INDEL;
+    // Each edit changes length by at most one. Only the first is priced as a
+    // doubled letter: allowing for two would let thousands more words through.
+    const gap = Math.abs(text.length - lower.length);
+    const floor = gap && COST_DOUBLE + (gap - 1) * COST_INDEL;
     if (floor > best + 0.6) return;
     if (!spell.correct(text)) return;
     record(text, editDistance(lower, text), confident);
@@ -212,9 +239,19 @@ export function neighbours(spell, word, { deep = false, soundsLike = null } = {}
 
   for (const text of missingApostrophes(lower)) {
     const form = [text, capitalise(text)].find((candidate) => spell.correct(candidate));
-    if (form) record(form, COST_APOSTROPHE, true);
+    if (!form) continue;
+    const possessive = text.endsWith("'s") && !TAKES_IS.has(text.slice(0, -2));
+    record(form, possessive ? COST_POSSESSIVE : COST_APOSTROPHE, !possessive);
   }
-  for (const text of missingSpaces(lower)) record(text, COST_SPLIT, false);
+  // "wernt", "dosent": a contraction with a second slip in it.
+  if (deep && lower.length > 4) {
+    for (const { text, bare } of CONTRACTIONS) {
+      if (found.has(text) || Math.abs(bare.length - lower.length) > 1) continue;
+      const distance = editDistance(lower, bare);
+      if (distance <= COST_INDEL) record(text, distance + COST_APOSTROPHE, false);
+    }
+  }
+  for (const text of missingSpaces(lower)) record(text, JOINED.has(lower) ? COST_SPLIT : COST_LOOSE_SPLIT, false);
 
   const first = edits1(lower);
   for (const edit of first) {
@@ -227,8 +264,16 @@ export function neighbours(spell, word, { deep = false, soundsLike = null } = {}
     }
   }
 
+  // "organizaton" → "organization" → "organisation"
+  if (australian && lower.length > 5 && best >= COST_ADJACENT) {
+    for (const edit of first) {
+      const text = australian(edit.text);
+      if (text && !found.has(text)) record(text, editDistance(lower, edit.text) + COST_AMERICAN, false);
+    }
+  }
+
   for (const text of soundsLike?.(lower) ?? []) {
-    if (text === lower || found.has(text) || !spell.correct(text)) continue;
+    if (text === lower || NEVER_SUGGEST.has(text) || found.has(text) || !spell.correct(text)) continue;
     const distance = editDistance(lower, text);
     if (distance <= MAX_PHONETIC_DISTANCE) record(text, distance, false);
   }
@@ -310,7 +355,7 @@ const COMMON_WORDS = new Set(('a about after again all also always am an and any
   + 'familiar finally forward guarantee genius grateful harass height humorous ignorance interrupt irrelevant '
   + 'length library licence management misspell occurrence opportunity parallel piece pleasant preferred prominent '
   + 'pronunciation questionnaire readable really receipt regardless remember repetitive rhythm secretary similar '
-  + 'sincerely speech strategy supersede tattoo tendency threshold unfortunately unnecessary vengeance vicious '
+  + 'sincerely speech strategy tattoo tendency threshold unfortunately unnecessary vengeance vicious '
   + 'warrant relief relieve able above across add age ago against agree almost along already although among answer '
   + 'anyone anything around ask away back bad became become begin behind believe best better between big bit body '
   + 'book both bring build buy call came care case change check child children city clear close country couple course '
@@ -325,10 +370,39 @@ const COMMON_WORDS = new Set(('a about after again all also always am an and any
   + 'side simple since small someone something sometimes soon sorry sort start stay stop story sure system tell thank '
   + 'thanks thought three together told took toward true try turn under understand update used usual wait walk want '
   + 'water week weekend well white whole why wife without woman wonder word work world write wrong year yes yet young '
-  + 'yourself').split(/\s+/));
+  + 'yourself absence accept access according account achieve actually addition advice affect agreement amateur annual '
+  + 'apparent appear appointment appreciate approach appropriate approval arrange attached attachment attend attention '
+  + 'available average awful balance basic behaviour behaviours belief benefit bizarre board budget busy careful '
+  + 'carefully centre certain certainly chance changeable charge chief choose cleared client colleague colleagues '
+  + 'collect comment committed common community company complaint complete concern concerned confirm consider '
+  + 'consistent contact continue contract convenient correct cost council create criticism current currently customer '
+  + 'data date deal decision delay delivery department describe desperate detail details develop development '
+  + 'disappear discuss discussion document doubt draft due easily economy education effect effort eight either '
+  + 'email embarrass employee energy entire especially event evidence exactly excellent except excited existence '
+  + 'expect expense experience explain extremely father favourite february figure final finance financial fifth '
+  + 'finished focus following foreign formal former forty forwarded fourth furniture further future generally gift '
+  + 'grammar growth guess happened heroes hopefully hospital hygiene immediate improve include including increase '
+  + 'individual industry information instead insurance intention interest interested interesting invoice involved '
+  + 'issue issues item language latest law leader learn legal level liaise list listen loss lunch manage manager '
+  + 'market medical medicine member mention message method million mistake modern mortgage mother movement national '
+  + 'natural negative neighbour neither normal normally noticed offer office official okay operation opinion option '
+  + 'order organise organised organisation original party past patient payment perfect perform performance period '
+  + 'permission person personal personnel picture piece planning police policy polite position positive possibly '
+  + 'potatoes practical practice prefer prepare president pressure previous price private probably process produce '
+  + 'product professional program progress project promise proper property proposal provide purchase purpose quality '
+  + 'quarter raise realise really reason recent recently recognise record reduce reference refund regular relationship '
+  + 'reply request require research response responsible restaurant result return review schedule science section '
+  + 'sentence separately serious service seven share similarly situation social society special staff standard '
+  + 'statement straight student subject succeed success suggest suggestion summer supply support supposed surprised '
+  + 'survey team technology temperature term therefore thief third thirty thorough thoroughly tomato total traffic '
+  + 'training transfer transferred travel travelled travelling treatment twelfth type unique university until update '
+  + 'usually vegetable vehicle version view visible visit website wednesday weather welcome wherever willing winter '
+  + 'worth written yesterday yield').split(/\s+/));
 
-/* Everyday vocabulary, a contraction, or two everyday words run together. */
-const isCommon = (text) => COMMON_WORDS.has(text) || CONTRACTION.test(text) || text.includes(' ');
+/* Everyday vocabulary, or a contraction. A possessive is neither, and a split
+ * is already priced by whether people really join that pair. */
+const isCommon = (text) => COMMON_WORDS.has(text)
+  || (CONTRACTION.test(text) && (!text.endsWith("'s") || TAKES_IS.has(text.slice(0, -2).toLowerCase())));
 
 /** Rank weight for a candidate: smaller is better. */
 function score(entry, letters, sound) {

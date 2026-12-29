@@ -14,6 +14,33 @@ match `package.json` and carry no release date or compare links until they do.
 - **Automatic updates.** Releases are signed by Mozilla (unlisted), hosted on GitHub
   Releases, and picked up by Firefox through `update_url`. Installs of 0.3.0 need one
   manual update first.
+- **American spellings are recognised by rule, not only by list.** Derived forms such as
+  `reorganizing`, `unfavorable`, `counselors`, `pediatrician` and `hemorrhage` now lead with
+  the Australian spelling, as do possessives (`neighbor's`) and compounds (`color-coded`).
+  About 2,500 American forms are matched, up from 171.
+- **American words that depend on the sentence**: `flat tire`, `by the curb`, `paid by check`,
+  `ten meters long`, `a two-story house`.
+- **More word-choice rules**: `way to many`, `they where going`, `has lead to`, `should have
+  went`, `apart of`, `I walk everyday`, `bare with me`, `sneak peak`, `free reign`, `per say`,
+  `a women`, `payed` and others.
+- **Several hundred more words are accepted**: Australian ones (`tradie`, `ensuite`,
+  `rockmelon`, `wellbeing`) and modern ones (`chatbot`, `upskilling`, `neurodivergent`).
+
+### Changed
+
+- **Better first suggestions.** Doubled letters, plurals and typos inside American spellings
+  now find the intended word (`carefull`, `potatos`, `organizaton`). A split into two words
+  only leads when people really join that pair, and vulgar words are never suggested.
+- `yogurt` is accepted beside `yoghurt`; both are normal Australian spellings.
+
+### Fixed
+
+- `programme`, `gaol`, `judgment`, `foetus`, `caesarean`, `coeliac` and other correct
+  Australian spellings are no longer underlined.
+- Correct words built from an `-ise` verb, such as `demonisation`, are no longer underlined.
+- A capitalised American word such as `Behavior` no longer opens a card with no suggestions.
+- American spellings the dictionary wrongly accepted, such as `groveled`, are now flagged.
+- The word after initials, as in `the U.S. office`, is no longer asked to start with a capital.
 
 ## [0.3.0] — the caret lands in flagged words, and the checker reads context
 

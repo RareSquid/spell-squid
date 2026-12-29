@@ -32,8 +32,8 @@ Open the link in Firefox 140 or later on a computer, and choose **Add**. It upda
 <table align="center">
   <tr>
     <td align="center" width="25%"><h3>49,823</h3>dictionary entries<br><sub>Australian English</sub></td>
-    <td align="center" width="25%"><h3>171</h3>American spellings<br><sub>matched to the Australian one</sub></td>
-    <td align="center" width="25%"><h3>~30 ms</h3>to check 64,000 words<br><sub>on a desktop PC</sub></td>
+    <td align="center" width="25%"><h3>2,500+</h3>American spellings<br><sub>matched to the Australian one</sub></td>
+    <td align="center" width="25%"><h3>~50 ms</h3>to check 60,000 words<br><sub>on a desktop PC</sub></td>
     <td align="center" width="25%"><h3>0</h3>words sent anywhere<br><sub>no accounts or tracking</sub></td>
   </tr>
 </table>
@@ -52,8 +52,8 @@ Open the link in Firefox 140 or later on a computer, and choose **Add**. It upda
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/images/australian.png" alt="The card for organize, with organise first and marked AU"><br><b>Australian spelling</b><br>American spellings are named as such, with the Australian one first.</td>
-    <td width="50%" valign="top"><img src="docs/images/word-choice.png" alt="The card for Its, offering It's"><br><b>Wrong words</b><br><code>its</code> and <code>it's</code>, <code>your</code> and <code>you're</code>, <code>then</code> and <code>than</code>, <code>could of</code>, <code>licence</code> and <code>license</code>.</td>
+    <td width="50%" valign="top"><img src="docs/images/australian.png" alt="The card for organize, with organise first and marked AU"><br><b>Australian spelling</b><br>American spellings are named as such, with the Australian one first. That includes <code>reorganizing</code>, <code>color-coded</code> and <code>pediatrician</code>.</td>
+    <td width="50%" valign="top"><img src="docs/images/word-choice.png" alt="The card for Its, offering It's"><br><b>Wrong words</b><br><code>its</code> and <code>it's</code>, <code>your</code> and <code>you're</code>, <code>then</code> and <code>than</code>, <code>could of</code>, <code>licence</code> and <code>license</code>, <code>flat tire</code>, <code>paid by check</code>.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/images/typos.png" alt="The card for definately, with definitely first"><br><b>Better suggestions</b><br>Finds the word you meant, including swapped letters and words spelled by ear.</td>

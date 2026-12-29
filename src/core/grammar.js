@@ -13,9 +13,9 @@
  * DOM-free and data-driven, like the rest of core/.
  * ------------------------------------------------------------------------ */
 
-/* Dots that end an abbreviation, not a sentence. The final dot is optional: it
+/* Dots that end an abbreviation or initials ("the U.S. office"), not a sentence. The final dot is optional: it
  * covers both "etc." (dot present) and "e.g" (dot is the boundary itself). */
-const ABBREV_DOT = /(?:\b(?:e\.g|i\.e|etc|vs|viz|cf|al|Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|No|Fig|approx|dept|est|Inc|Ltd|Co|Corp|a\.m|p\.m))\.?$/i;
+const ABBREV_DOT = /(?:\b(?:(?:[a-z]\.)+[a-z]|e\.g|i\.e|etc|vs|viz|cf|al|Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|No|Fig|approx|dept|est|Inc|Ltd|Co|Corp|a\.m|p\.m))\.?$/i;
 
 /* Sentence-ending punctuation, optionally followed by a closing quote/bracket.
  * "Well... maybe" trails off; it does not end. */

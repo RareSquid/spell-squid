@@ -1,6 +1,9 @@
 import nspell from 'nspell';
 import { PhoneticIndex } from './phonetic.js';
-import { capitalise, hasConfidentNeighbour, matchCase, MAX_SUGGEST_LENGTH, neighbours, rank } from './suggest.js';
+import {
+  capitalise, hasConfidentNeighbour, matchCase, MAX_SUGGEST_LENGTH, neighbours, NEVER_SUGGEST, rank,
+} from './suggest.js';
+import { iseVerb, toAustralian } from './australian.js';
 import { contextIssue } from './context.js';
 import { endsSentence, capitalisationIssue, articleIssue } from './grammar.js';
 
@@ -105,6 +108,7 @@ export class SpellSquid {
     this.personal = new Set();
     this.verdicts = new Map();
     this.suggestions = new Map();
+    this.auForms = new Map();
     this.phonetics = null;
     // What the suggestion engine validates candidates against. nspell itself is
     // never mutated: removing a personal word must not remove the dictionary's.
@@ -115,7 +119,12 @@ export class SpellSquid {
   /** In the dictionary, the supplement or the personal list, as one word. */
   #isKnown(word) {
     const key = fold(word);
-    return this.personal.has(key) || this.supplement.has(key) || this.spell.correct(word);
+    if (this.personal.has(key)) return true;
+    // The dictionary accepts a few American forms ("groveled"). The table wins.
+    if (this.variants.has(key)) return false;
+    if (this.supplement.has(key) || this.spell.correct(word)) return true;
+    const verb = iseVerb(key);
+    return Boolean(verb && (this.supplement.has(verb) || this.spell.correct(verb)));
   }
 
   #soundsLike(word) {
@@ -126,6 +135,7 @@ export class SpellSquid {
   #forget() {
     this.verdicts.clear();
     this.suggestions.clear();
+    this.auForms.clear();
   }
 
   /** Build from raw file contents (works in the browser and in Node). */
@@ -133,7 +143,7 @@ export class SpellSquid {
     const spell = nspell(aff, dic);
     const words = supplement
       .split(/\r?\n/)
-      .map((line) => line.replace(/#.*$/, '').trim())
+      .flatMap((line) => line.replace(/#.*$/, '').split(/\s+/))
       .filter(Boolean);
     const variantMap = new Map();
     for (const line of variants.split(/\r?\n/)) {
@@ -145,11 +155,37 @@ export class SpellSquid {
     return new SpellSquid(spell, { supplement: words, personal, variants: variantMap });
   }
 
-  /** The Australian form of a word, when the table knows one. */
+  /** The Australian form of an American spelling, in the case it was typed, or null. */
   auForm(word) {
-    const au = this.variants.get(word.toLowerCase());
-    if (!au) return null;
-    return matchCase(word, au);
+    if (word.length > MAX_WORD) return null;
+    const cached = this.auForms.get(word);
+    if (cached !== undefined) return cached;
+    const result = this.#findAuForm(word);
+    if (this.auForms.size > MAX_CACHE) this.auForms.clear();
+    this.auForms.set(word, result);
+    return result;
+  }
+
+  #findAuForm(word) {
+    const lower = word.toLowerCase();
+    const au = this.variants.get(lower) ?? toAustralian(lower, (text) => this.#isKnown(text));
+    if (au) return matchCase(word, au);
+
+    // "neighbor's" → "neighbour's", "color-coded" → "colour-coded"
+    const [, stem, ending] = word.match(/^(.{2,})(['\u2019]s)$/iu) ?? [];
+    if (stem) {
+      const base = this.auForm(stem);
+      return base && base + ending;
+    }
+    if (!/[-\u2011]/.test(word)) return null;
+    let changed = false;
+    const parts = word.split(/([-\u2011])/).map((part) => {
+      if (part.length < 2 || this.#isCompoundPart(part)) return part;
+      const base = this.auForm(part);
+      if (base) changed = true;
+      return base ?? part;
+    });
+    return changed && parts.every((part) => part.length < 2 || this.#isCompoundPart(part)) ? parts.join('') : null;
   }
 
   /* ---------------------------------------------------------------- words */
@@ -201,6 +237,8 @@ export class SpellSquid {
     if (HAS_DIGIT.test(word)) return 'skip';
     if (this.#isCorrect(word)) return 'good';
     if (word.length > MAX_WORD) return 'unknown';
+    // "Behavior" starting a sentence is American, not somebody's name.
+    if (this.auForm(word)) return 'bad';
     // Unknown, but shaped like a name (Sarah), an abbreviation (EBITDA) or a
     // product (iPhone). Nothing is silently ignored — these are underlined —
     // but suggesting "Umber" for "Uber" is noise, so they carry no suggestions.
@@ -250,7 +288,7 @@ export class SpellSquid {
       // "sydny" → "Sydney": keep a capital the dictionary insists on.
       const cased = matchCase(word, text);
       const answer = cased === text || text.includes(' ') || this.#isKnown(cased) ? cased : text;
-      if (out.length >= limit || seen.has(answer)) return;
+      if (out.length >= limit || seen.has(answer) || NEVER_SUGGEST.has(text.toLowerCase())) return;
       seen.add(answer);
       out.push(answer);
     };
@@ -267,6 +305,7 @@ export class SpellSquid {
     const ranked = rank(word, neighbours(this.lexicon, word, {
       deep: true,
       soundsLike: (text) => this.#soundsLike(text),
+      australian: (text) => toAustralian(text, (form) => this.#isKnown(form)),
     }));
     for (const entry of ranked) push(entry.text);
 
@@ -405,6 +444,8 @@ export class SpellSquid {
       }
 
       const context = contextIssue(token, {
+        beforePrev: hasPrev && beside(tokens[i - 2], prev) ? tokens[i - 2].lower : null,
+        ends: endsPhrase(text, end),
         prev: hasPrev ? prev.lower : null,
         next: hasNext && !isGrade(next) ? next.lower : null,
         afterNext: hasAfterNext ? afterNext.lower : null,

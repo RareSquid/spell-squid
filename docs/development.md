@@ -4,8 +4,11 @@ Commands, the file map and the rules for changing code are in [CLAUDE.md](../CLA
 Releasing is in [UPDATE-WORKFLOW.md](../UPDATE-WORKFLOW.md), known bugs in
 [TODO.md](../TODO.md).
 
-- A correct word gets flagged: add it to `dict/supplement.txt`.
-- An American spelling is missing: add the pair to `dict/au-variants.txt`.
+- A correct word gets flagged: add it to `dict/supplement.txt`. List each form, except that a verb in
+  `-ise` brings `-ised`, `-ising`, `-isation`, `-iser` and `-isable` with it.
+- An American spelling is missing: if it follows a pattern, add its stem to a rule in
+  `src/core/australian.js`; if it's irregular, add the pair to `dict/au-variants.txt`. If it's
+  also an ordinary word (`tire`, `check`), it needs a sentence rule in `src/core/context.js`.
 - The README's pictures are out of date: `npm run build`, then
   `node test/e2e/screenshots.mjs --readme`.
 

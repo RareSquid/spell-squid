@@ -1,7 +1,10 @@
 # Extra words this dictionary check accepts on top of en_AU.dic.
 #
-# One word per line, lowercase, # starts a comment. Compiled into content.js,
+# Words are separated by spaces or lines, lowercase, # starts a comment. Compiled into content.js,
 # so a change needs a rebuild.
+#
+# Inflections are not derived, so list each form. The exception is a verb
+# in -ise: list it once and -ised, -ising, -isation, -iser and -isable follow. Australian spellings only.
 #
 # Keep this list evidence-driven: every entry is a word the en_AU SCOWL list
 # does not have that Australian English writers reasonably use. Australian
@@ -123,3 +126,144 @@ clickthroughs
 ecommerce
 e-commerce
 e-signature
+
+# — Australian spellings the dictionary is missing —
+programme programmes
+gaol gaols gaoled gaoler gaolers gaoling
+judgment judgments judgmental misjudgment misjudgments
+encyclopaedia encyclopaedias encyclopaedic
+mediaeval
+foetus foetuses foetal
+caesarean caesareans
+coeliac coeliacs
+liquorice
+yogurt yogurts
+whiskey whiskeys
+veranda verandas
+despatch despatched despatches despatching
+storeyed
+leant largesse
+centreline centrelines
+haematoma haematomas
+haematocrit
+synaesthesia synaesthetic
+kinaesthetic kinaesthetically
+apnoea apnoeas
+dysregulated dysregulation
+convenor convenors
+advisor advisors
+adapter adapters
+wellbeing
+flyscreen flyscreens
+
+# — Australian vocabulary —
+aussie aussies
+bandicoot bandicoots bilby bilbies goanna goannas quokka quokkas taipan taipans redback redbacks
+eucalypt eucalypts bottlebrush bottlebrushes quandong quandongs rockmelon rockmelons
+rainforest rainforests bushwalk bushwalks bushwalker bushwalkers bushwalked
+barra
+bludge bludged bludges bludging
+boardies trackies sunnies flannie flannies flanno flannos ugg rashie rashies
+choccy pav pavs parma parmas parmi parmis schnitty schnitties vegemite
+tradie tradies firie firies
+muso musos bikie bikies
+daggy
+dreamtime mateship
+kindy crèche crèches ensuite ensuites
+rostered rostering
+novated
+macchiato macchiatos babyccino babyccinos
+
+# — modern vocabulary: work —
+upskill upskilled upskilling upskills reskill reskilled reskilling reskills
+mentee mentees learnings impactful
+incentivise disincentivise
+operationalise
+strategise
+annualise anonymise
+collegial aspirational employability inclusivity
+cofounder cofounders coworking interagency policymaking workgroup workgroups workspaces
+tradeoff tradeoffs
+rebrand rebranded rebranding rebrands reframe reframed reframes reframing
+repurpose repurposes repurposing recalibrate recalibrated recalibrating
+reputational reportable overpayment overpayments underperform underperformed underperforming
+underreported underrepresentation underserved scalable severability
+sponsorships headspace cashflow cashflows breakeven telco telcos
+licensor licensors indicia proration recusal
+
+# — modern vocabulary: software and the web —
+affordance affordances async asynchronicity
+autocomplete autocorrect autocorrected autofocus authenticator authenticators
+barcode barcodes barcoded benchmarked benchmarking bugfix bugfixes
+captcha captchas checkboxes chatbot chatbots chipset chipsets
+codebase codebases cryptographic crypto customisable colocation
+cyber cyberattack cyberattacks cyberbullying cybercrime cybersecurity
+datasheet datasheets decrypt decrypted decrypting unencrypted
+deserialise deduplicate deduplicated deduplication discoverability discoverable
+dropdown dropdowns filesystem filesystems hackathon hackathons hardcode hardcoded hardcoding
+hotspot hotspots howto infographic infographics influencer influencers
+initialiser initialisers inkjet instantiation leaderboard leaderboards lifecycle lifecycles
+livestreamed livestreaming lockdown lockdowns metaverse microservice microservices middleware
+mockup mockups namespace namespaces netizen netizens passcode passcodes permalink permalinks
+pixelate pixelated plaintext podcaster podcasters preload preloaded preloading prepended
+preorder preordered preorders programmatically renderer renderers repost reposted reposting reposts
+resizable runnable scrollbar scrollbars signup signups
+subtype subtypes superset textbox textboxes timezones tokenise
+tooltip tooltips touchpad touchpads unlink unlinked unlinking
+uncheck unchecking uplink uptime upvote upvoted upvotes downvote downvoted downvotes
+validator validators videoconference videoconferences
+vlog vlogs vlogger vloggers vlogging voiceover voiceovers walkthrough walkthroughs
+webpage webpages wifi wi-fi wirelessly whitepaper whitepapers
+wishlist wishlists
+
+# — modern vocabulary: health and science —
+accelerometer accelerometers aikido alopecia anaphylactic anaphylaxis antifungal antipsychotic antipsychotics
+antimicrobials antiretroviral biodiesel biofuel biofuels biohazard bioinformatics biomechanics biomechanical
+biome biomes biometric biometrics biosecurity biotechnologies birdwatching comorbidities covid
+dystrophy ectopic electrochemical epigenetic extensor fibromyalgia flexor gastroenterologist gastroenterology
+genomic genotype genotypes glutamate glyphosate hypoxia immunotherapy immunocompromised
+ketamine kinesiology melatonin mesothelioma microbiome microclimate microclimates microgram micrograms
+microplastic monkeypox neurodegenerative neurodivergent neurodiverse neurodiversity
+neuropathic neuropathy neuroscientist neuroscientists neurotoxin neurotypical norovirus
+oxytocin phlebotomist phlebotomy polypeptide preindustrial prebiotic probiotic probiotics
+psychosocial psychomotor recombinant reflux rehydrate rehydrated rheumatologist rheumatology statin statins
+telemedicine telehealth tendonitis undiagnosed unvaccinated volcanology volcanologist zoonotic
+
+# — modern vocabulary: everyday —
+aboveground adoptee adoptees audiobook audiobooks bachelorette backstab
+bandana bandanas bento biscotti bouldering breathability bruschetta calzone camo caregiving
+caretaking carbonara centric chai charcuterie chipotle chocolatier chorizo churros cityscape cityscapes
+cohost cohosted cosplayer cosplayers cosplaying coziness countertop counterintuitive
+counterterrorism crowdsource crowdsourced crowdsourcing crosshairs cufflinks curation
+deadlift deadlifts defund defunded dishwashing downscaled durian dystopias
+earworm earworms eyewear eyeshadow facelift falafel falafels fanfic feedstock fenugreek filmmaking
+flashpoint focaccia frontline frontrunner frontrunners gameplay gamify gamified gamification
+ganache gaslighting gaslit gelato goodie grandad grandkid grandkids grift grifter grifters
+halloumi handprint handprints handwrote harissa hatchling hatchlings henhouse hippie
+hollandaise homeschool homeschooled hotline hotlines houseguest houseguests
+kayaker kayakers kimchi keychain knowhow kombucha lychee lychees
+mansplaining matcha matchup matchups meerkat meerkats miso misgender misgendered
+mistranslation mistyped mocktail mocktails mojito mojitos motorsport motorsports multimillion
+multitalented multitasked nonbinary newswire onesie onesies outcompete outsized
+overcommit overcorrect overhyped overreliance paddleboard paddleboarding pancetta panko pansexual
+panini pashmina peloton penne personhood pranked pranking powertrain
+quartile quartiles quarterfinalist quarterfinalists ramen rebalance rebalanced rebalancing recycler recyclers
+reimagine reimagined reimagines reimagining relocations responder responders
+rollercoaster rollercoasters roundtable sashimi seatbelt seatbelts shapeshifter showrunner showtimes
+situationship snigger sniggered sommelier sommeliers spinoff spinoffs staycation staycations storyline storylines
+subgenre subgenres subwoofer sudoku supercar superfan superfood superfoods takedown tahini taekwondo
+telecom telecoms teleported teleporting themself theming touchpoint touchpoints tradable transformative
+troublemaking tuk-tuk tweezer udon unaffordable unapologetically unbeknownst undeliverable
+underpowered underpriced underqualified unelected unexplainable unironically unrequested unsee unsubsidised
+upcycle upcycled upcycling videographer videographers villainess walkable
+waterpark weaponise weeklong wetsuit wetsuits whistleblower whistleblowers winemaking
+workaholism yay
+haha lol ok
+tis twas
+
+# — verbs in -ise the dictionary is missing (derived forms follow) —
+aluminise anthropomorphise balkanise canonicalise collateralise commoditise contextualise crystallise
+decontextualise deemphasise delegitimise digitalise fetishise fluidise functionalise infantilise
+mischaracterise parallelise parameterise parametrise phlebotomise quantise racialise rasterise reenergise
+reinitialise romanise sexualise underutilise winsorise
+generalisability unpressurised unsynchronised overanalyse overanalysed overanalyses overanalysing

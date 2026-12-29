@@ -21,6 +21,7 @@ Firefox MV3 extension: Australian English spelling, word-choice, capitalisation 
 src/manifest.base.json   template; build stamps version from package.json
 src/core/                DOM-free, unit-tested
   checker.js             analyse(text,{previousWord}) → {issues, words, trailingWord}; suggest(); personal words
+  australian.js          US → AU spelling rules; the dictionary validates each rewrite
   suggest.js phonetic.js candidates + ranking; lazy sound-alike index
   context.js grammar.js  word-choice rules (data); capitals and a/an
 src/shared/settings.js   storage access and validation (content + popup)
@@ -33,7 +34,7 @@ src/content/             content script, every frame of every page
   layout.js              repaint when editors move
   dictionary.js diagnostics.js
 src/popup/               toolbar popup
-dict/                    supplement.txt (accept), au-variants.txt (US → AU); compiled into content.js
+dict/                    supplement.txt (accept), au-variants.txt (irregular US → AU); compiled into content.js
 ```
 
 ## Contracts
@@ -57,6 +58,8 @@ dict/                    supplement.txt (accept), au-variants.txt (US → AU); c
 - Never insert nodes into an editor. Replace with `execCommand('insertText')`; Firefox eats the space after an inline element it empties, hence `#restoreSpace`.
 - Marks are `pointer-events: none`; clicks reach the editor, then `overlay.issueAt()` hit-tests. This is what lets the caret land in flagged words.
 - Never spread an issue: it triggers the expensive `suggestions` getter.
+- `au-variants.txt` overrides the dictionary: a word listed there is flagged even if en_AU accepts it.
+- `australian.js` rules are tied to stems so an ordinary typo (`yor`, `untill`) is never labelled American; add typos to `test/unit/australian.test.mjs` before widening one.
 - Never mutate nspell (`add`/`remove`): it deletes real dictionary words.
 - Anchor any regex starting with a repeated class with a lookbehind, or long pasted strings freeze the tab.
 - New word-choice rule: first add correct sentences it must not flag to `test/unit/precision.test.mjs`.

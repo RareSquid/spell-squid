@@ -1,16 +1,19 @@
-# US → Australian spelling pairs, one pair per line:
+# Irregular US → Australian spelling pairs, one pair per line:
 #
 #     american australian
 #
-# The en_AU dictionary already flags the American form; this table exists so
-# the suggestion offered is the Australian spelling even when edit distance
-# points elsewhere ("maneuver" otherwise suggests "makeover"). A pair is only
-# useful if the AU form is in en_AU.dic — test/unit/checker.test.mjs asserts
-# that for every line, so an entry that rots shows up as a failing test.
+# Regular patterns (-ize, -or, -er, -og, single l, ae/oe and their derived
+# forms) are rules in src/core/australian.js, so only add a pair here when no
+# rule reaches it, or when the en_AU dictionary wrongly accepts the American
+# form ("groveled"): a word listed here is flagged whatever the dictionary says.
+# test/unit/checker.test.mjs asserts that every Australian form is accepted and
+# every American one flagged, so an entry that rots shows up as a failing test.
 #
 # do not add pairs where both spellings are normal Australian usage:
-# program/programme, jail/gaol, jail, tire/tyre (as a verb), practice,
-# license/licence (noun vs verb), check/cheque, draft/draught, yogurt.
+# program/programme, jail/gaol, judgment/judgement, yogurt/yoghurt,
+# whiskey/whisky, percent/per cent. Pairs that depend on the sentence belong in
+# src/core/context.js: tire/tyre, check/cheque, curb/kerb, meter/metre,
+# practice/practise, license/licence.
 
 # -our / -or
 color colour
@@ -182,7 +185,6 @@ gray grey
 pajamas pyjamas
 mustache moustache
 omelet omelette
-yogurt yoghurt
 sulfur sulphur
 mold mould
 smolder smoulder
@@ -192,3 +194,100 @@ mom mum
 airplane aeroplane
 specialty speciality
 ax axe
+
+# accepted by the en_AU dictionary, but American
+groveled grovelled
+groveling grovelling
+
+# irregular
+adz adze
+airfoil aerofoil
+airfoils aerofoils
+airplanes aeroplanes
+apnea apnoea
+artifact artefact
+artifacts artefacts
+aging ageing
+behoove behove
+behooves behoves
+bused bussed
+busing bussing
+caldron cauldron
+caldrons cauldrons
+calk caulk
+calked caulked
+calking caulking
+carburetor carburettor
+carburetors carburettors
+checkbook chequebook
+checkbooks chequebooks
+chili chilli
+chilies chillies
+clarinetist clarinettist
+clarinetists clarinettists
+cozy cosy
+cozier cosier
+coziest cosiest
+cozily cosily
+coziness cosiness
+czar tsar
+czars tsars
+dependents dependants
+draftsman draughtsman
+draftsmen draughtsmen
+draftsmanship draughtsmanship
+drafty draughty
+eon aeon
+eons aeons
+epaulet epaulette
+epaulets epaulettes
+flutist flautist
+flutists flautists
+furor furore
+glycerin glycerine
+kabob kebab
+kabobs kebabs
+kinesthetic kinaesthetic
+lasagna lasagne
+math maths
+mollusk mollusc
+mollusks molluscs
+mommy mummy
+mommies mummies
+moms mums
+mustaches moustaches
+mustached moustached
+naught nought
+omelets omelettes
+pajama pyjama
+peddler pedlar
+peddlers pedlars
+practiced practised
+practicing practising
+sheik sheikh
+sheiks sheikhs
+specialties specialities
+synesthesia synaesthesia
+teepee tepee
+teepees tepees
+tidbit titbit
+tidbits titbits
+tranquility tranquillity
+tranquilize tranquillise
+tranquilized tranquillised
+tranquilizer tranquilliser
+tranquilizers tranquillisers
+tranquilizing tranquillising
+unpracticed unpractised
+whir whirr
+whirs whirrs
+whiz whizz
+centerline centreline
+centerlines centrelines
+hematoma haematoma
+hematomas haematomas
+monolog monologue
+prolog prologue
+epilog epilogue
+gage gauge
+thru through

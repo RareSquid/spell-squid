@@ -112,3 +112,19 @@ test('suggestion search stays inside the live-typing budget', () => {
   const elapsed = performance.now() - started;
   assert.ok(elapsed < 400, `7 suggestion searches took ${elapsed.toFixed(0)}ms`);
 });
+
+test('everyday typos lead with the intended word', () => {
+  for (const [typo, want] of Object.entries({
+    awfull: 'awful', carefull: 'careful', usefull: 'useful', wellcome: 'welcome', generaly: 'generally',
+    comming: 'coming', commited: 'committed', collegue: 'colleague', liase: 'liaise', personel: 'personnel',
+    potatos: 'potatoes', heros: 'heroes', theif: 'thief', whereever: 'wherever', wernt: "weren't", dosent: "doesn't",
+    suprised: 'surprised', aswell: 'as well',
+  })) {
+    assert.equal(checker.suggest(typo)[0], want, `${typo} got [${checker.suggest(typo).join(', ')}]`);
+  }
+});
+
+test('a vulgar word is never offered for a typo', () => {
+  assert.ok(!checker.suggest('comming').includes('cumming'));
+  assert.ok(!checker.suggest('shitt').includes('shit'));
+});

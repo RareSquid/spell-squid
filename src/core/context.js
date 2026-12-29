@@ -87,6 +87,19 @@ const COPULAS = words("is are was were am be been isn't aren't wasn't weren't i'
 /* Words that show a phrase has ended, so what came before it was complete. */
 const CLOSERS = words('but because to when if that so since although though');
 
+/* "tire" is a noun after these. "this", "that" and "her" are out: "this tires
+ * me", "let her tire herself out". */
+const TYRE_BEFORE_LIST = 'a the my your our their its flat spare new old front rear back car truck bike bicycle tractor '
+  + 'trailer winter snow burst punctured';
+const TYRE_BEFORE = words(TYRE_BEFORE_LIST);
+
+const CHEQUE_OWNERS = words('a the my your his her our their this that');
+
+/* "a two-story house" has storeys; "a two-story arc" does not. */
+const STOREY_COUNTS = 'single one two three four five six seven eight nine ten double triple multi'.split(' ');
+const BUILDINGS = words('house houses home homes building buildings block apartment apartments townhouse townhouses '
+  + 'office offices extension carpark hotel warehouse dwelling');
+
 /**
  * @typedef {object} Rule
  * @property {string} word the trigger, lowercase with a straight apostrophe
@@ -101,6 +114,10 @@ const CLOSERS = words('but because to when if that so since although though');
  * @property {boolean} [closes] the phrase must end after the next word
  *   (`after` set) — see phraseCloses
  * @property {boolean} [notConditional] skip inside an "if … then" sentence
+ * @property {Set<string>} [behind] words that may come two before it
+ * @property {boolean} [first] nothing may precede it in the phrase
+ * @property {boolean} [last] nothing may follow it in the phrase
+ * @property {boolean} [nextLast] nothing may follow the next word
  */
 
 /** @type {Rule[]} */
@@ -151,6 +168,55 @@ const RULES = [
   { word: 'wont', replacement: "won't", notBefore: words('his her my your their our its as was is are were'), notAfter: words('to') },
   { word: 'cant', replacement: "can't", notBefore: words('the a of and religious') },
   { word: 'weather', replacement: 'whether', after: words('or'), then: words('not') },
+  { word: 'payed', replacement: 'paid', notAfter: words('out') },
+  { word: 'loosing', replacement: 'losing', before: words("am are is was were be been i'm you're he's she's it's we're they're not keep keeps kept") },
+  { word: 'therefor', replacement: 'therefore', after: words('i we you he she they it the this that') },
+
+  // American nouns that are also ordinary words
+  { word: 'tire', replacement: 'tyre', before: TYRE_BEFORE },
+  { word: 'tires', replacement: 'tyres', before: words(TYRE_BEFORE_LIST, 'two three four all-season') },
+  { word: 'tire', replacement: 'tyre', after: words('pressure tread treads') },
+  { word: 'curb', replacement: 'kerb', before: words('the'), notAfter: words('on in of to for') },
+  { word: 'check', replacement: 'cheque', before: words('blank'), last: true },
+  { word: 'check', replacement: 'cheque', before: words('by'), behind: words('pay paid payment payments paying'), last: true },
+  { word: 'check', replacement: 'cheque', before: CHEQUE_OWNERS, behind: words('cash cashed cashing deposit deposited depositing') },
+  { word: 'meters', replacement: 'metres', after: words('tall deep wide high long away apart squared') },
+  { word: 'meters', replacement: 'metres', after: words('per'), then: words('second minute hour') },
+  { word: 'meters', replacement: 'metres', before: words('square cubic') },
+  { word: 'meter', replacement: 'metre', before: words('square cubic') },
+  ...STOREY_COUNTS.map((count) => ({ word: `${count}-story`, replacement: `${count}-storey`, after: BUILDINGS })),
+
+  // to / too
+  { word: 'to', replacement: 'too', before: words('way'), after: words('much many late early long expensive hard big small far difficult') },
+  { word: 'to', replacement: 'too', before: words("is are was were be it's that's i'm you're we're they're"),
+    after: words('late early expensive difficult big small far much'), nextLast: true },
+  // where / were
+  { word: 'were', replacement: 'where', after: words('is are'), first: true },
+  { word: 'where', replacement: 'were', before: words('they we'), after: words('going supposed able told asked given trying looking hoping planning') },
+  // led, passed, gone
+  { word: 'lead', replacement: 'led', before: words('has have had was were been'), after: words('by') },
+  { word: 'lead', replacement: 'led', before: words('has have had'), after: words('to') },
+  { word: 'past', replacement: 'passed', before: words('has have had'), after: words('away by') },
+  { word: 'passed', replacement: 'past', before: words('half') },
+  { word: 'went', replacement: 'gone', before: words("have has had i've you've we've they've could've should've would've") },
+  // one word or two
+  { word: 'apart', replacement: 'a part', after: words('of') },
+  { word: 'everyday', replacement: 'every day', last: true,
+    notBefore: words('the a an of in for to from and or as is are was were your my our their his her its very so more most') },
+  // set phrases
+  { word: 'bare', replacement: 'bear', after: words('with'), then: words('me us') },
+  { word: 'peak', replacement: 'pique', after: words('my your his her our their'), then: words('interest curiosity') },
+  { word: 'peaked', replacement: 'piqued', after: words('my your his her our their'), then: words('interest curiosity') },
+  { word: 'peak', replacement: 'peek', before: words('sneak') },
+  { word: 'reign', replacement: 'rein', before: words('free') },
+  { word: 'wreck', replacement: 'wreak', after: words('havoc') },
+  { word: 'say', replacement: 'se', before: words('per') },
+  { word: 'intensive', replacement: 'intents and', before: words('all'), after: words('purposes') },
+  { word: 'principal', replacement: 'principle', before: words('in'), last: true },
+  { word: 'stationary', replacement: 'stationery', before: words('office') },
+  { word: 'quiet', replacement: 'quite', before: words('been is was are were'), after: words('a'), then: words('few') },
+  { word: 'women', replacement: 'woman', before: words('a another'), after: words('who is was has with') },
+  { word: 'women', replacement: 'woman', before: words('a another'), last: true },
 ];
 
 /* Index by the trigger word so a token lookup is O(1), not a scan of rules. */
@@ -164,9 +230,11 @@ for (const rule of RULES) {
 /**
  * @typedef {object} Context the words around a token, lowercased, each null
  *   when punctuation or a line break separates it
+ * @property {string|null} beforePrev
  * @property {string|null} prev
  * @property {string|null} next
  * @property {string|null} afterNext
+ * @property {boolean} ends punctuation or the end of the text follows the word
  * @property {boolean} nextEnds punctuation or the end of the text follows `next`
  * @property {boolean} afterNextEnds the same for `afterNext`
  * @property {boolean} conditional an "if"/"when" came earlier in the sentence
@@ -179,10 +247,14 @@ function phraseCloses(rule, context) {
 }
 
 function matches(rule, context) {
-  const { prev, next, afterNext } = context;
+  const { beforePrev, prev, next, afterNext } = context;
   if (rule.before && !rule.before.has(prev)) return false;
   if (rule.notBefore?.has(prev)) return false;
   if (rule.after && !rule.after.has(next)) return false;
+  if (rule.behind && !rule.behind.has(beforePrev)) return false;
+  if (rule.first && prev !== null) return false;
+  if (rule.last && !context.ends) return false;
+  if (rule.nextLast && !context.nextEnds) return false;
   if (rule.followed && next === null) return false;
   if (rule.notAfter?.has(next)) return false;
   if (rule.then && !rule.then.has(afterNext)) return false;
