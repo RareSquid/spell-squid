@@ -28,14 +28,14 @@ const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const common = {
   bundle: true,
   format: 'iife',
-  target: ['firefox115'],
+  target: ['firefox140'], // strict_min_version in the manifest,
   platform: 'browser',
   charset: 'utf8',
   legalComments: 'none',
   logLevel: 'info',
   sourcemap: watch ? 'inline' : false,
   // The dictionary travels inside the bundle: no runtime fetch, so no page CSP
-  // or web_accessible_resources entry can stop the checker from loading.
+  // can stop the checker from loading and nothing has to be web-accessible.
   loader: { '.aff': 'text', '.dic': 'text', '.txt': 'text' },
 };
 
@@ -54,6 +54,10 @@ async function copyStatic() {
   // ships as a separate file, because the BSD-style notice must travel with it.
   await mkdir(join(dist, 'dict'), { recursive: true });
   await cp(join(root, 'dict/README_en_AU.txt'), join(dist, 'dict/README_en_AU.txt'));
+  // nspell and is-buffer are MIT: their notices ship with the bundled code.
+  await mkdir(join(dist, 'licenses'), { recursive: true });
+  await cp(join(root, 'node_modules/nspell/license'), join(dist, 'licenses/nspell.txt'));
+  await cp(join(root, 'node_modules/is-buffer/LICENSE'), join(dist, 'licenses/is-buffer.txt'));
   await cp(join(root, 'assets'), join(dist, 'assets'), { recursive: true });
   await cp(join(root, 'icons'), join(dist, 'icons'), { recursive: true });
 }

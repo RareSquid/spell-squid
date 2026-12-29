@@ -1,15 +1,13 @@
 # Extra words this dictionary check accepts on top of en_AU.dic.
 #
-# One word per line, lowercase, # starts a comment. Loaded by the content
-# script at startup (dict/supplement.txt), so a rebuild is not needed to
-# change it — but a reload of the extension is.
+# One word per line, lowercase, # starts a comment. Compiled into content.js,
+# so a change needs a rebuild.
 #
 # Keep this list evidence-driven: every entry is a word the en_AU SCOWL list
 # does not have that Australian English writers reasonably use. Australian
 # colloquialisms, currency-of-business jargon and the product names people
-# type in email all belong here. Names do not: unknown Capitalised words are
-# skipped by the checker anyway, and the personal dictionary is the user's
-# own list.
+# type in email all belong here. Names do not: the personal dictionary is the
+# user's own list.
 
 # — Australian English loan/usage words —
 naive

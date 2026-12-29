@@ -10,8 +10,34 @@ carry no release date or compare links until they do.
 
 ## [Unreleased]
 
+### Security
+
+- **The page can no longer read or operate the overlay.** Its shadow root is closed
+  and the card ignores synthetic clicks. A page script could previously press
+  *Add to dictionary* and write to your personal dictionary.
+- **The install's unique `moz-extension://` address is no longer exposed.** The
+  card's font was loaded through a stylesheet in the page, which let any site
+  fingerprint the install. The card now uses the system font and
+  `web_accessible_resources` is gone from the manifest.
+- **Page-visible diagnostics are off by default** (`diagnostics: true` in storage
+  turns them on), and field text is measured out of the page's sight.
+- **Passwords are never read**, including after a "show password" button turns the
+  field into plain text. Fields marked for autofill data, and email, URL and phone
+  fields, are skipped too.
+- The "last checked" summary, which names the site, is not saved from private
+  windows.
+- Settings read from storage are validated, and the nspell and is-buffer licence
+  notices ship with the extension.
+
 ### Added
 
+- **Suggestions for more kinds of mistake**: missing apostrophes (`dont`, `im`),
+  words run together (`alot`, `infact`, `thankyou`), words spelled by ear (`fone`,
+  `enuff`, `becuz`) and names without their capital (`london`, `austraila`).
+- **More word-choice rules**: `could of`, `your a`, `whose been`, `suppose to`,
+  `can't breath`, `good advise`, `weather or not`, `I wont`, `I cant`.
+- `test/e2e/addon.mjs`, which installs the built add-on in Firefox, and
+  `test/unit/precision.test.mjs`, a list of correct sentences no rule may flag.
 - `src/content/layout.js`: a `ResizeObserver` on each editor and the boxes that
   contain it, plus a short sampling window opened by focus changes, `class`/
   `style`/`hidden` flips and window resizes. Any box that moves repaints that
@@ -50,10 +76,9 @@ carry no release date or compare links until they do.
   exceptions for silent h (`an hour`), /juː/ (`a university`, `a European`),
   /wʌ/ (`a one-time offer`) and acronyms (`an FBI`, `a MP`, `a NASA`). New kind
   `article`.
-- **Cross-block repeats and sentence state**: `session.check` threads each
-  block's trailing word and sentence-end state into the next, so `the<br>the`
-  is caught. `checker.trailingContext` and `checkText(text, {previous})` carry
-  it; the engine stays DOM-free.
+- **Cross-block repeats**: `session.check` threads each block's trailing word into
+  the next, so `the<br>the` is caught. `checker.analyse(text, {previousWord})`
+  carries it; the engine stays DOM-free.
 - `test/unit/suggestions.test.mjs`, `context.test.mjs`, `grammar.test.mjs`
   (54 new engine tests) and `test/fixtures/context-checks.html` plus three e2e
   checks (21 total). Every new rule has a test that fails with the rule
@@ -76,21 +101,48 @@ carry no release date or compare links until they do.
   `suggestions` getter the card triggers when it opens. `session.check` assigns
   `issue.block` instead of spreading, so the getter is not evaluated early. The
   expensive two-edit sweep runs only when a word asks for it.
-- **A mark is the whole word, not a 5 px strip.** The mark element's box *was*
-  the squiggle band, so the clickable part of a flagged word was a 5 px line
-  under it: on the fixture's 14 px body text that is a target 5 px tall and one
-  word wide, and missing it by two pixels does nothing. Each mark now spans the
-  word's line box grown by a small pad — 2 px sideways, 3 px above, 4 px below,
-  23 px tall in the fixture — with the wavy band drawn at the bottom of that box
-  by `::after` on the same pixels as before. Hovering tints the whole target, so
-  the clickable area is visible rather than guessed. The horizontal pad stays at
-  2 px on purpose: the gap between two words still places the caret.
-- An e2e check (18 total) asserts the target is at least the height of the word
-  and opens the card from a click up in the letters, where a strip target would
-  have missed.
+- **Clicking a flagged word puts the caret where you clicked.** Marks used to
+  swallow the click, so you could not place the cursor in a flagged word. The click
+  now reaches the editor and the card opens below without taking focus. Typing,
+  Escape or a second click on the word dismisses it; double-click and drag select
+  text as usual. The whole word is the target, not the 5 px strip under it.
+- **The dictionary loads only when there is text to check**, not in every frame of
+  every page. Page-wide style watching is likewise limited to pages with an editor.
+- *Add to dictionary* is offered only for words the dictionary lacks. On a
+  word-choice, capitalisation or article card it did nothing useful.
+- The popup accepts several words at once.
 
 ### Fixed
 
+- Picking a suggestion in a second editor no longer edits the first one. The card
+  stayed bound to whichever editor it was first opened from.
+- Replacing a bold or styled word no longer joins it to the next word.
+- A replacement is no longer written over the wrong text when the editor changed
+  while the card was open.
+- Correct English is no longer flagged in many common cases: `the factors that
+  affect me`, `the screw isn't loose`, `theory and practice of law`, `their need is
+  great`, `its most popular feature`, `We felt better. Then we left.`, `an A in
+  maths`, `a herb`, `i.e.` and a line ending `this.` followed by one starting
+  `This`.
+- Long text no longer freezes the tab. An email of 6,400 sentences took 7.4 s to
+  check and now takes about 30 ms, and a long pasted string is no longer quadratic.
+- Removing a word from the personal dictionary no longer removes the real word from
+  the bundled one, and removing a capitalised word now works.
+- Turning the extension off gives editors Firefox's own spellcheck back.
+- Spellcheck keeps working in open tabs after the extension updates or reloads.
+- Underlines in Gmail's body no longer vanish when focus moves to another field.
+- Escape closes the card without also closing Gmail's compose window.
+- Removing a repeated word before punctuation no longer leaves a stray space.
+- Undo works after a replacement in a subject line or other field.
+- The popup shows the last check, which it never loaded, and counts the whole page
+  rather than the last field checked.
+- Underlines sit on the text in tall single-line fields and under any page CSS.
+- New editors are found on pages that never stop changing, and in fields inside open
+  shadow roots.
+- Editors that were closed are released from memory.
+- Words added elsewhere are no longer lost when adding one from a page restored by
+  the Back button.
+- `Research notes` and similar fields are no longer mistaken for search boxes.
 - **Marks stayed where the text used to be when the compose window resized.**
   Gmail grows a Cc/Bcc row while the recipient field has focus and collapses it
   on blur; the body moves by the height of that row, the window never resizes,

@@ -1,475 +1,376 @@
 /* --------------------------------------------------------------------------
  * Content-script entry point.
  *
- * Boot: settings → dictionary → scan the document for editable regions →
- * observe. Nothing here writes into the page's editors except the word the
- * user explicitly picks, and that goes through execCommand / setRangeText so
- * Gmail's own model stays in sync.
+ * Boot: settings → find editors → observe. The dictionary is only parsed once
+ * an editor has text in it, because this script runs in every frame of every
+ * page and most of them have nothing to check.
+ *
+ * Nothing here writes into the page's editors except the word the user
+ * explicitly picks, and that goes through execCommand so Gmail's own model
+ * stays in sync.
  * ------------------------------------------------------------------------ */
 
-import { api, loadSettings, loadChecker, saveError } from './api.js';
+import { api, loadSettings, rememberWords, settingsAfter } from '../shared/settings.js';
+import { clearDiagnostics, publishDiagnostics } from './diagnostics.js';
+import { buildChecker } from './dictionary.js';
+import {
+  deepActiveElement, editorAround, findEditors, isCheckableField, isField, isRichEditor, parentOf,
+} from './fields.js';
 import { LayoutWatcher } from './layout.js';
-import { Overlay } from './overlay.js';
-import { EditorSession, ignoreKey } from './session.js';
+import { Overlay, removeStaleOverlay } from './overlay.js';
+import { EditorSession } from './session.js';
 
-const MARK = 'data-spell-squid';
-const RUN_FLAG = 'data-spell-squid-run';
+const INPUT_DELAY = 240;
+const MUTATION_DELAY = 320;
+const SCAN_DELAY = 600;
+const STATS_DELAY = 4000;
 
-/* Attribute flips that move content without resizing anything: Gmail adds a
- * class to the compose window to grow its Cc/Bcc row, and removes it on blur.
- * They are not reasons to rescan the document, only to re-measure the marks. */
-const LAYOUT_ATTRS = new Set(['class', 'style', 'hidden', 'aria-hidden', 'aria-expanded']);
+/* What to observe. Class and style flips move marks without resizing anything
+ * (Gmail grows its Cc/Bcc row that way), but they are frequent, so they are only
+ * watched while there is an editor whose marks could move. */
+const WATCH_IDLE = { childList: true, subtree: true, attributes: true, attributeFilter: ['contenteditable'] };
+const WATCH_EDITORS = {
+  childList: true,
+  subtree: true,
+  characterData: true,
+  attributes: true,
+  attributeFilter: ['contenteditable', 'spellcheck', 'class', 'style', 'hidden', 'aria-hidden', 'aria-expanded'],
+};
+
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
 
 const state = {
   settings: null,
   checker: null,
-  overlay: new Overlay(),
-  layout: new LayoutWatcher(repaintSession),
+  overlay: new Overlay(handleCardAction),
+  layout: new LayoutWatcher(repaint),
   sessions: new Map(), // element → session
-  byId: new Map(), // session id → session
-  observedRoots: new Set(), // shadow roots with their own observer
-  rootObservers: [],
-  active: false,
+  shadowObservers: new Map(), // shadow root → its MutationObserver
+  observer: new MutationObserver(onMutations),
+  watching: null, // the options `observer` is running with
+  running: null, // AbortController for the page listeners while enabled
 };
 
 let scanTimer = 0;
-let scrollPending = false;
+let scanDue = 0;
 let statsTimer = 0;
-let statsPending = null;
-let observer = null;
+let scrolled = null; // what has scrolled since the last frame
+let pressedOnOpenWord = false;
 
-/* ------------------------------------------------------------------ boot */
+/* --------------------------------------------------------------- lifecycle */
 
 async function boot() {
-  if (document.documentElement.getAttribute(RUN_FLAG) === '1') return;
-  // Set before the first await: "never injected" and "injected then failed"
-  // must be distinguishable from the page console.
-  document.documentElement.setAttribute(RUN_FLAG, '1');
-
-  try {
-    state.settings = await loadSettings();
-    state.overlay.attachSessions(state.byId);
-    state.overlay.onActivate = handleCardAction;
-
-    state.checker = await loadChecker(state.settings.personal);
-
-    applySettings({ initial: true });
-    watch();
-    globalThis.__spellSquid = { state, scan, applySettings };
-    document.documentElement.setAttribute('data-spell-squid-ready', '1');
-  } catch (error) {
-    console.warn('[spell-squid] failed to start:', error);
-    await saveError(error);
-  }
+  removeStaleOverlay();
+  applySettings(await loadSettings());
+  api.storage.onChanged.addListener((changes, area) => {
+    const next = settingsAfter(state.settings, changes, area);
+    if (next) applySettings(next);
+  });
+  // A page in the back/forward cache misses storage events.
+  window.addEventListener('pageshow', async (event) => {
+    if (event.persisted) applySettings(await loadSettings());
+  });
 }
 
-function applySettings({ initial = false } = {}) {
-  const { enabled, suppressNative } = state.settings;
-  state.active = Boolean(enabled);
-
-  if (!state.active) {
-    for (const session of state.sessions.values()) {
-      session.dispose();
-      state.layout.untrack(session);
-    }
-    state.sessions.clear();
-    state.byId.clear();
-    state.overlay.clearAll();
+function applySettings(next) {
+  state.settings = next;
+  if (state.checker && next.personal.join() !== state.personalKey) syncPersonal();
+  if (!next.diagnostics) clearDiagnostics();
+  if (!next.enabled) {
+    stop();
     return;
   }
-
-  scan();
+  start();
   for (const session of state.sessions.values()) {
-    session.setNativeSpellcheck(suppressNative);
-    session.schedule(initial ? 0 : 40);
+    if (next.suppressNative) session.suppressNative();
+    else session.restoreNative();
+    session.schedule(40);
   }
 }
 
-/* ------------------------------------------------------------------ scan */
-
-function isSearchish(el) {
-  if (el.getAttribute('role') === 'searchbox') return true;
-  if (el.type === 'search') return true;
-  const hints = [el.name, el.id, el.getAttribute('aria-label'), el.placeholder]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  return /search|filter|query|omni/.test(hints);
+function start() {
+  if (state.running) return;
+  state.running = new AbortController();
+  const { signal } = state.running;
+  const listen = (target, type, handler, options) => (
+    target.addEventListener(type, handler, { capture: true, signal, ...options }));
+  // On window rather than document, so Escape and clicks are seen before the
+  // page's own handlers.
+  listen(window, 'keydown', onKeyDown);
+  listen(window, 'mousedown', onMouseDown);
+  listen(window, 'click', onClick);
+  listen(window, 'resize', () => { state.layout.poke(); repaintAll(); });
+  listen(document, 'input', onInput);
+  listen(document, 'focusin', onFocusIn);
+  // Blurring Gmail's recipient field collapses its Cc/Bcc row again.
+  listen(document, 'focusout', () => state.layout.poke());
+  listen(document, 'scroll', onScroll, { passive: true });
+  scan();
 }
 
-function isVisible(el) {
-  // Hidden inputs (Gmail keeps several, e.g. `hist_state`) must never be
-  // checked: they produce issues nobody can see or click.
-  return el.getClientRects().length > 0;
+function stop() {
+  if (!state.running) return;
+  state.running.abort();
+  state.running = null;
+  clearTimeout(scanTimer);
+  clearTimeout(statsTimer);
+  scanTimer = 0;
+  for (const session of [...state.sessions.values()]) detach(session);
+  for (const observer of state.shadowObservers.values()) observer.disconnect();
+  state.shadowObservers.clear();
+  state.observer.disconnect();
+  state.watching = null;
 }
 
-function isCheckableField(el) {
-  if (el.disabled || el.readOnly) return false;
-  if (el.hasAttribute(`${MARK}-skip`)) return false;
-  if (!isVisible(el)) return false;
-  const type = (el.getAttribute('type') || 'text').toLowerCase();
-  if (el.tagName === 'INPUT' && !['text', 'search', 'email', 'url', 'tel'].includes(type)) return false;
-  // A site that says "do not check this field" wins — unless the attribute is
-  // ours (we set spellcheck=false to stop Firefox double-flagging).
-  if (el.getAttribute('spellcheck') === 'false' && !el.hasAttribute('data-spell-squid-native')) return false;
-  if (isSearchish(el)) return false;
-  return true;
+function getChecker() {
+  if (!state.checker) {
+    try {
+      state.checker = buildChecker(state.settings.personal);
+      state.personalKey = state.settings.personal.join();
+    } catch (error) {
+      stop();
+      reportFailure(error);
+      throw error;
+    }
+  }
+  return state.checker;
 }
 
-/* --------------------------------------------------------- editor discovery
-
- * Gmail's compose body is not reliably a `[contenteditable]` element: in the
- * current build the page carries no contenteditable attribute at all, and the
- * editor is only identifiable by what the caret is in. So discovery follows the
- * caret as well as the selector, which also covers editors inside an open
- * shadow root and documents running with designMode.
- */
-
-function deepActiveElement(root = document) {
-  let el = root.activeElement;
-  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-  return el;
+function syncPersonal() {
+  state.checker.setPersonal(state.settings.personal);
+  state.personalKey = state.settings.personal.join();
 }
 
-/** Nearest ancestor (crossing shadow boundaries) whose computed editability is on. */
-function editableAncestor(node) {
-  let el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+function reportFailure(error) {
+  console.warn('[spell-squid] failed to start:', error);
+  const lastError = { message: String(error?.message ?? error), at: Date.now() };
+  api.storage.local.set({ lastError }).catch(() => { /* the console line has it */ });
+}
+
+/* ---------------------------------------------------------------- sessions */
+
+function sessionAround(node) {
+  let el = node instanceof Element ? node : node?.parentElement;
   while (el) {
-    if (el.isContentEditable && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') return el;
-    if (el.parentElement) {
-      el = el.parentElement;
-      continue;
-    }
-    const root = typeof el.getRootNode === 'function' ? el.getRootNode() : null;
-    if (root && root.host) {
-      el = root.host;
-      continue;
-    }
-    break;
+    const session = state.sessions.get(el);
+    if (session) return session;
+    el = parentOf(el);
   }
-  return null;
-}
-
-/** The editable region a node belongs to, by editability or designMode. */
-function editableForNode(node) {
-  const direct = editableAncestor(node);
-  if (direct) return direct;
-  const el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
-  const doc = el?.ownerDocument;
-  if (doc?.designMode === 'on' && doc.body) return doc.body;
   return null;
 }
 
 function attach(el) {
-  if (!el || state.sessions.has(el)) return null;
-  if (el.parentElement?.closest(`[${MARK}="editor"]`)) return null;
-  const kind = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' ? 'field' : 'ce';
-  const session = new EditorSession(el, kind, {
-    checker: state.checker,
+  if (sessionAround(el)) return;
+  const session = new EditorSession(el, isField(el) ? 'field' : 'ce', {
+    getChecker,
     overlay: state.overlay,
     onChecked,
   });
   state.sessions.set(el, session);
-  state.byId.set(session.id, session);
-  session.setNativeSpellcheck(state.settings.suppressNative);
+  if (state.settings.suppressNative) session.suppressNative();
   state.layout.track(session);
+  watchShadowRoot(el.getRootNode());
   session.schedule(80);
-  observeRootOf(el);
-  return session;
+}
+
+function detach(session) {
+  state.sessions.delete(session.el);
+  state.layout.untrack(session);
+  session.dispose();
+}
+
+/** An editor found by its caret has no selector to be found by again, so it
+ * stays until it is really gone, not until focus moves on. */
+function isStillEditor({ el, kind }) {
+  return el.isConnected && (kind === 'field' ? isCheckableField(el) : isRichEditor(el));
 }
 
 function scan() {
-  if (!state.active) return;
-  const found = new Set();
-
-  for (const el of document.querySelectorAll('[contenteditable]')) {
-    const value = el.getAttribute('contenteditable');
-    if (value === 'false' || value === 'inherit') continue;
-    if (!el.isContentEditable) continue;
-    if (el.closest(`#spell-squid-host, script, style, [${MARK}-skip]`)) continue;
-    if (el.parentElement?.closest(`[${MARK}="editor"]`)) continue; // nested inside a watched editor
-    found.add(el);
+  scanTimer = 0;
+  if (!state.running) return;
+  for (const session of [...state.sessions.values()]) {
+    if (!isStillEditor(session)) detach(session);
   }
-
-  for (const el of document.querySelectorAll('input, textarea')) {
-    if (!isCheckableField(el)) continue;
-    if (el.parentElement?.closest(`[${MARK}="editor"]`)) continue;
-    found.add(el);
+  for (const el of findEditors()) attach(el);
+  for (const [root, observer] of state.shadowObservers) {
+    if (root.host.isConnected) continue;
+    observer.disconnect();
+    state.shadowObservers.delete(root);
   }
-
-  // The editor the caret is in, whatever shape it has.
-  const focused = editableForNode(deepActiveElement());
-  if (focused && !focused.closest(`#spell-squid-host, [${MARK}-skip]`)) found.add(focused);
-
-  for (const el of found) {
-    attach(el);
-  }
-
-  for (const [el, session] of [...state.sessions]) {
-    if (el.isConnected && found.has(el)) continue;
-    session.dispose();
-    state.layout.untrack(session);
-    state.sessions.delete(el);
-    state.byId.delete(session.id);
-  }
-
-  publishStats('scan');
+  watchDocument();
+  diagnose('scan');
 }
 
-/**
- * MutationObserver on documentElement cannot see inside a shadow root, so an
- * editor discovered there gets its own observer.
- */
-function observeRootOf(el) {
-  const root = typeof el.getRootNode === 'function' ? el.getRootNode() : null;
-  if (!root || !root.host || state.observedRoots.has(root)) return;
-  state.observedRoots.add(root);
-  const observer = new MutationObserver(onMutations);
-  observer.observe(root, { childList: true, subtree: true, characterData: true });
-  state.rootObservers.push(observer);
-}
-
-function scheduleScan(delay = 500) {
+/** Scan soon. The earliest request wins: pushing the scan back on every
+ * mutation would starve it on a page that never stops changing. */
+function scheduleScan(delay = SCAN_DELAY) {
+  const due = performance.now() + delay;
+  if (scanTimer && scanDue <= due) return;
   clearTimeout(scanTimer);
+  scanDue = due;
   scanTimer = setTimeout(scan, delay);
 }
 
-function describeElement(el) {
-  if (!el) return null;
-  const label = el.getAttribute?.('aria-label') || el.getAttribute?.('name')
-    || String(el.className || '').slice(0, 28) || el.tagName;
-  const root = typeof el.getRootNode === 'function' ? el.getRootNode() : null;
-  return `${el.tagName}:${label} | editable=${el.isContentEditable}`
-    + ` | shadowHost=${Boolean(root?.host)} | designMode=${el.ownerDocument?.designMode}`
-    + ` | iframe=${window.top !== window} | on=${state.sessions.has(el)}`;
+function watchDocument() {
+  const wanted = state.sessions.size ? WATCH_EDITORS : WATCH_IDLE;
+  if (state.watching === wanted) return;
+  state.watching = wanted;
+  // Observing the same target again replaces the options. The document, not
+  // <html>: document.open() replaces <html>.
+  state.observer.observe(document, wanted);
 }
 
-/**
- * Publish a page-visible summary of what the extension is doing.
- *
- * Firefox content scripts are sandboxed, so the page console cannot reach
- * `window.__spellSquid`. A single attribute on <html> is the only cheap way to
- * answer, from the page, "did it attach to the compose body, did it read any
- * words, did it flag anything" — which are three different bugs that look
- * identical from the compose window. Counts and field labels only, never text.
- */
-function publishStats(reason) {
-  const sessions = [...state.sessions.values()];
-  const attached = new Set(sessions.map((session) => session.el));
-  const summary = {
-    reason,
-    editors: sessions.map((session) => {
-      const el = session.el;
-      const label = el.getAttribute('aria-label') || el.getAttribute('name') || el.className || el.tagName;
-      return `${session.kind}:${String(label).slice(0, 40)}`;
-    }),
-    issues: sessions.reduce((total, session) => total + session.issues.length, 0),
-    marked: sessions.filter((session) => session.marked).length,
-    words: sessions.reduce((total, session) => total + session.wordCount, 0),
-    // Every contenteditable the page has, and why it was or was not attached.
-    // Labels and flags only: this must never carry the user's text.
-    candidates: [...document.querySelectorAll('[contenteditable]')].slice(0, 8).map((el) => {
-      const label = el.getAttribute('aria-label') || el.getAttribute('name')
-        || String(el.className || '').slice(0, 28) || el.tagName;
-      return `${label} | attr=${el.getAttribute('contenteditable')} | editable=${el.isContentEditable} | on=${attached.has(el)}`;
-    }),
-    // What the caret is in: the signal that finds an editor with no
-    // contenteditable attribute at all.
-    focus: describeElement(deepActiveElement()),
-    at: Date.now(),
-  };
-  document.documentElement.setAttribute('data-spell-squid-stats', JSON.stringify(summary));
+/** The document's observer and listeners cannot see inside a shadow root. */
+function watchShadowRoot(root) {
+  if (!root.host || state.shadowObservers.has(root)) return;
+  const observer = new MutationObserver(onMutations);
+  observer.observe(root, WATCH_EDITORS);
+  root.addEventListener('scroll', onScroll, { capture: true, passive: true, signal: state.running.signal });
+  state.shadowObservers.set(root, observer);
 }
 
-/* ---------------------------------------------------------------- events */
-
-function sessionForNode(node) {
-  let el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
-  while (el) {
-    const session = state.sessions.get(el);
-    if (session) return session;
-    el = el.parentElement;
-  }
-  return null;
-}
+/* ------------------------------------------------------------------ events */
 
 function onInput(event) {
   // composedPath sees through an open shadow root; event.target is retargeted
   // to the host, which is not what we attached to.
-  const target = event.composedPath?.()[0] ?? event.target;
-  const session = sessionForNode(target);
-  if (session) session.schedule(240);
-  else scheduleScan(600);
+  const session = sessionAround(event.composedPath()[0]);
+  state.overlay.hideCard();
+  if (session) session.schedule(INPUT_DELAY);
+  else scheduleScan();
 }
 
 function onFocusIn(event) {
   // The most reliable discovery signal there is: whatever the caret is in.
-  const target = event.composedPath?.()[0] ?? event.target;
-  const editable = editableForNode(target);
-  if (editable && state.active && !state.sessions.has(editable)) {
-    attach(editable);
+  const editor = editorAround(event.composedPath()[0]);
+  if (editor) {
+    attach(editor);
+    watchDocument();
   }
-  // Focus is also what makes Gmail grow its recipient row, so sample the boxes.
+  // Focus is also what makes Gmail grow its recipient row.
   state.layout.poke();
   scheduleScan(350);
 }
 
-function onFocusOut() {
-  // Blurring the recipient field is what collapses that row again: the text
-  // moves under marks that were laid out for the previous geometry.
-  state.layout.poke();
+function onKeyDown(event) {
+  if (!state.overlay.cardVisible || MODIFIER_KEYS.has(event.key)) return;
+  state.overlay.hideCard();
+  if (event.key !== 'Escape') return;
+  // Escape closes the card, not the compose window behind it.
+  event.preventDefault();
+  event.stopImmediatePropagation();
 }
 
-function onScroll() {
-  if (scrollPending) return;
-  scrollPending = true;
+const isOnOverlay = (event) => event.composedPath().includes(state.overlay.host);
+
+function onMouseDown(event) {
+  pressedOnOpenWord = false;
+  if (!state.overlay.cardVisible || isOnOverlay(event)) return;
+  const session = sessionAround(event.composedPath()[0]);
+  const hit = session && state.overlay.issueAt(session, event.clientX, event.clientY);
+  pressedOnOpenWord = Boolean(hit && state.overlay.isOpenFor(session, hit.issue));
+  state.overlay.hideCard();
+}
+
+/**
+ * A plain click on a flagged word opens its card. The editor has already put the
+ * caret where the user clicked, and keeps focus. Selecting text, double-clicking
+ * and clicking the open word again are about the text, so they do not open it.
+ */
+function onClick(event) {
+  if (!event.isTrusted || event.button !== 0 || event.detail !== 1) return;
+  if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+  if (pressedOnOpenWord || isOnOverlay(event)) return;
+  const session = sessionAround(event.composedPath()[0]);
+  if (!session?.caretCollapsed) return;
+  const hit = state.overlay.issueAt(session, event.clientX, event.clientY);
+  if (hit) state.overlay.openCard(session, hit.issue, hit.box);
+}
+
+function onScroll(event) {
+  if (scrolled) {
+    scrolled.add(event.target);
+    return;
+  }
+  scrolled = new Set([event.target]);
   requestAnimationFrame(() => {
-    scrollPending = false;
-    if (!state.active) return;
-    state.overlay.hideCard();
-    for (const session of state.sessions.values()) repaintSession(session);
+    const targets = [...scrolled];
+    scrolled = null;
+    for (const session of state.sessions.values()) {
+      if (!targets.some((target) => target.contains(session.el) || session.el.contains(target))) continue;
+      if (state.overlay.active === session) state.overlay.hideCard();
+      repaint(session);
+    }
     state.layout.sync();
   });
 }
 
 /** The editor's text has not changed but where it sits has: re-measure it. */
-function repaintSession(session) {
-  if (!state.active || session.destroyed || !session.issues.length) return;
-  session.paint();
+function repaint(session) {
+  if (session.issues.length) session.paint();
 }
 
-function onResize() {
-  // A window resize is only one of the ways the editor can move; the watcher
-  // samples the editor's own box, its wrappers and any transition in flight.
-  state.layout.poke();
-  for (const session of state.sessions.values()) repaintSession(session);
+function repaintAll() {
+  for (const session of state.sessions.values()) repaint(session);
 }
 
-function onKeyDown(event) {
-  if (event.key === 'Escape') state.overlay.hideCard();
-}
-
-function onPointerDown(event) {
-  if (!state.overlay.cardVisible) return;
-  const path = event.composedPath();
-  if (state.overlay.host && path.includes(state.overlay.host)) return;
-  state.overlay.hideCard();
-}
+const hasForeignElement = (nodes) => [...nodes].some((node) => node instanceof Element && node !== state.overlay.host);
 
 function onMutations(records) {
-  let rescan = false;
-  for (const record of records) {
-    const host = state.overlay.host;
-    if (host && (record.target === host || host.contains(record.target))) continue;
-
-    if (record.type === 'attributes') {
-      if (record.attributeName === 'spellcheck' && state.settings?.suppressNative) {
-        const session = state.sessions.get(record.target);
-        // Gmail re-asserts spellcheck="true" when a compose window gets focus.
-        if (session && record.target.getAttribute('spellcheck') !== 'false') {
-          session.setNativeSpellcheck(true);
-        }
-      } else if (LAYOUT_ATTRS.has(record.attributeName)) {
-        // Not a new editor, just a new layout: re-measure, never rescan.
-        state.layout.poke();
-      } else {
-        rescan = true;
-      }
+  for (const { type, target, attributeName, addedNodes, removedNodes } of records) {
+    if (type === 'attributes') {
+      if (attributeName === 'contenteditable') scheduleScan();
+      else if (attributeName !== 'spellcheck') state.layout.poke();
+      // Gmail re-asserts spellcheck="true" when a compose window gets focus.
+      else if (state.settings.suppressNative) state.sessions.get(target)?.suppressNative();
       continue;
     }
-
-    const session = sessionForNode(record.target);
-    if (session) session.schedule(320);
-    rescan = true;
+    sessionAround(target)?.schedule(MUTATION_DELAY);
+    if (type === 'childList' && (hasForeignElement(addedNodes) || hasForeignElement(removedNodes))) scheduleScan();
   }
-  if (rescan) scheduleScan(600);
 }
 
-function watch() {
-  document.addEventListener('input', onInput, true);
-  document.addEventListener('focusin', onFocusIn, true);
-  document.addEventListener('focusout', onFocusOut, true);
-  document.addEventListener('scroll', onScroll, { capture: true, passive: true });
-  document.addEventListener('keydown', onKeyDown, true);
-  document.addEventListener('mousedown', onPointerDown, true);
-  window.addEventListener('resize', onResize);
-  api.storage.onChanged.addListener(onStorageChanged);
-
-  observer = new MutationObserver(onMutations);
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributes: true,
-    attributeFilter: ['spellcheck', 'contenteditable', 'class', 'style', 'hidden', 'aria-hidden', 'aria-expanded'],
-  });
-}
-
-/* ---------------------------------------------------------------- actions */
+/* ----------------------------------------------------------------- actions */
 
 function handleCardAction({ type, session, issue, word }) {
-  if (!issue || !session) return;
-  if (type === 'pick') {
-    state.overlay.hideCard();
-    session.replace(issue, word);
-  } else if (type === 'add') {
-    state.overlay.hideCard();
-    addPersonal(issue.word);
-  } else if (type === 'ignore') {
-    state.overlay.hideCard();
-    session.ignored.add(ignoreKey(issue));
-    session.check();
-  } else if (type === 'remove') {
-    session.removeIssue(issue);
+  if (type === 'pick') session.replace(issue, word);
+  else if (type === 'remove') session.removeRepeat(issue);
+  else if (type === 'ignore') session.ignore(issue);
+  else if (type === 'add') {
+    getChecker().addPersonal(issue.word);
+    for (const open of state.sessions.values()) open.schedule(0);
+    rememberWords(issue.word).catch((error) => console.warn('[spell-squid] could not save the word:', error));
   }
 }
 
-function addPersonal(word) {
-  if (!state.checker.addPersonal(word)) return;
-  const personal = state.checker.personalWords;
-  Promise.resolve(api.storage.local.set({ personal })).catch(() => {});
-  for (const session of state.sessions.values()) session.schedule(30);
-}
-
-function onStorageChanged(changes, area) {
-  if (area && area !== 'local') return;
-  let reapply = false;
-
-  if (changes.enabled) {
-    state.settings.enabled = changes.enabled.newValue !== false;
-    reapply = true;
-  }
-  if (changes.suppressNative) {
-    state.settings.suppressNative = changes.suppressNative.newValue !== false;
-    reapply = true;
-  }
-  if (changes.personal && state.checker) {
-    const next = Array.isArray(changes.personal.newValue) ? changes.personal.newValue : [];
-    if (next.join('\u0000') !== state.checker.personalWords.join('\u0000')) {
-      state.checker.setPersonal(next);
-      for (const session of state.sessions.values()) session.schedule(30);
-    }
-  }
-  if (reapply) applySettings({});
-}
-
-/* ------------------------------------------------------------------ stats */
+/* ------------------------------------------------------------------ status */
 
 function onChecked(session) {
-  if (!state.active) return;
-  publishStats('check');
-  statsPending = {
-    host: location.hostname,
-    words: session.wordCount,
-    issues: session.issues.length,
-    at: Date.now(),
-  };
+  if (session.issues.length) state.layout.poke();
+  diagnose('check');
   clearTimeout(statsTimer);
-  statsTimer = setTimeout(() => {
-    const stats = statsPending;
-    if (!stats) return;
-    Promise.resolve(api.storage.local.set({ stats })).catch(() => {});
-  }, 4000);
+  statsTimer = setTimeout(saveStats, STATS_DELAY);
 }
 
-boot();
+/** The popup's one-line summary of the last page checked. */
+function saveStats() {
+  // Where someone writes in a private window is not ours to put on disk.
+  if (api.extension?.inIncognitoContext) return;
+  const sessions = [...state.sessions.values()];
+  const words = sessions.reduce((total, session) => total + session.wordCount, 0);
+  if (!words) return;
+  const issues = sessions.reduce((total, session) => total + session.issues.length, 0);
+  api.storage.local.set({ stats: { host: location.hostname, words, issues, at: Date.now() } })
+    .catch(() => { /* best-effort: never break typing over it */ });
+}
+
+function diagnose(reason) {
+  if (state.settings.diagnostics) publishDiagnostics(reason, state.sessions, deepActiveElement());
+}
+
+/* The global is the content script's own, invisible to the page. It stops a
+ * second injection into the same document, and is how the e2e suite looks in. */
+if (document instanceof HTMLDocument && !globalThis.__spellSquid) {
+  globalThis.__spellSquid = { state, getChecker };
+  boot().catch(reportFailure);
+}

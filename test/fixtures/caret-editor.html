@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <title>Caret-discovered editor fixture</title>
+  <style>body { margin: 24px; font: 14px/1.6 Arial, sans-serif; }</style>
+</head>
+<body>
+  <!-- An editor that a selector run on the document cannot find, next to an
+       ordinary field: it lives in a shadow root, so only the caret reveals it.
+       Moving focus to the subject must not lose the body's marks. -->
+  <input id="subject" aria-label="Subject">
+  <div id="editor"></div>
+  <script>
+    const root = document.getElementById('editor').attachShadow({ mode: 'open' });
+    const body = document.createElement('div');
+    body.id = 'body';
+    body.contentEditable = 'true';
+    body.style.cssText = 'min-height: 120px; padding: 8px; border: 1px solid #ccc;';
+    root.append(body);
+  </script>
+</body>
+</html>

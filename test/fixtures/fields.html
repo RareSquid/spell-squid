@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <title>Form fields fixture</title>
+  <style>
+    /* Page-wide rules like these must not reach the measuring mirror. */
+    * { box-sizing: border-box; }
+    div { letter-spacing: 3px; }
+    span { padding: 0 20px; }
+    body { margin: 24px; font: 14px/1.5 Arial, sans-serif; }
+    input, textarea { display: block; margin-bottom: 12px; font: 14px/1.5 monospace; }
+    #tall { height: 60px; width: 300px; padding: 0 8px; }
+    #boxed { width: 180px; height: 80px; padding: 10px 30px; }
+  </style>
+</head>
+<body>
+  <input id="tall" type="text" value="teh subject">
+  <textarea id="boxed">some lengthy teh</textarea>
+  <textarea id="research" aria-label="Research notes">teh notes</textarea>
+
+  <!-- None of these hold prose. -->
+  <input id="secret" type="password" value="hunterr passwrod">
+  <button id="reveal" type="button">Show password</button>
+  <input id="mail" type="email" value="wrng">
+  <input id="user" type="text" autocomplete="username" value="wrng nmae">
+  <input id="site-search" type="text" value="wrng serch">
+  <textarea id="optout" spellcheck="false">wrng</textarea>
+  <script>
+    document.getElementById('reveal').addEventListener('click', () => {
+      document.getElementById('secret').type = 'text';
+    });
+    if (location.hash === '#empty') {
+      for (const el of document.querySelectorAll('input, textarea')) el.value = '';
+    }
+  </script>
+</body>
+</html>

@@ -2,6 +2,8 @@
  * End-to-end checks in a real Firefox.
  *
  *   npm run test:e2e
+ *   node test/e2e/run.mjs --shard=1/3      one third of the suite
+ *   node test/e2e/run.mjs "flagged word"   tests whose name contains this
  *
  * The extension is loaded the way a content script sees the page: the built
  * dist/content.js is injected into a fixture that mirrors Gmail's compose DOM,
@@ -38,7 +40,15 @@ const TYPES = {
 /* --------------------------------------------------------------- harness */
 
 const STUB = `
-  window.__stubStorage = window.__stubStorage || {};
+  // The overlay's shadow root is closed. Open it here so the tests can look in;
+  // one test loads the page without this to check that it really is closed.
+  if (!location.hash.includes('closed')) {
+    const attachShadow = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function (init) {
+      return attachShadow.call(this, { ...init, mode: 'open' });
+    };
+  }
+  window.__stubStorage = window.__stubStorage || { diagnostics: true };
   window.__stubListeners = window.__stubListeners || [];
   window.browser = {
     runtime: {
@@ -72,7 +82,16 @@ const STUB = `
 const results = [];
 let failures = 0;
 
+/* `run.mjs --shard=1/3` runs a third of the suite, so shards can run side by
+ * side; any other argument runs only the tests whose name contains it. */
+const args = process.argv.slice(2);
+const [shard, shards] = (args.find((arg) => arg.startsWith('--shard='))?.slice(8) ?? '1/1').split('/').map(Number);
+const only = args.find((arg) => !arg.startsWith('--'));
+let seen = 0;
+
 async function test(name, fn) {
+  seen += 1;
+  if (seen % shards !== shard - 1 || (only && !name.includes(only))) return;
   process.stdout.write(`… ${name}\n`);
   try {
     await fn();
@@ -132,12 +151,37 @@ const cardState = (page) => page.evaluate(() => {
   };
 });
 
-const cardClick = (page, selector) => page.evaluate((sel) => {
-  const host = document.querySelector('#spell-squid-host');
-  const el = host.shadowRoot.querySelector(sel);
-  if (!el) throw new Error(`no card element ${sel}`);
-  el.click();
-}, selector);
+/** Real mouse clicks throughout: the extension ignores synthetic ones. */
+const cardClick = async (page, selector) => {
+  const point = await page.evaluate((sel) => {
+    const el = document.querySelector('#spell-squid-host').shadowRoot.querySelector(sel);
+    if (!el) throw new Error(`no card element ${sel}`);
+    const box = el.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  }, selector);
+  await page.mouse.click(point.x, point.y);
+};
+
+/** Where to click to hit the first mark with this title (optionally inside `within`). */
+const markPoint = (page, title, within = null) => page.evaluate(([wanted, scope]) => {
+  const box = scope && document.querySelector(scope).getBoundingClientRect();
+  const marks = [...document.querySelector('#spell-squid-host').shadowRoot.querySelectorAll('.mark')];
+  const rects = marks.filter((mark) => mark.title === wanted).map((mark) => mark.getBoundingClientRect());
+  const rect = rects.find((r) => !box || (r.top + r.height / 2 >= box.top && r.top + r.height / 2 <= box.bottom));
+  if (!rect) throw new Error(`no mark "${wanted}"`);
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}, [title, within]);
+
+const cardOpen = (page) => page.waitForFunction(() => {
+  const card = document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card');
+  return card && !card.hidden;
+}, null, { timeout: 3000 });
+
+const openCard = async (page, title, within = '.Am') => {
+  const point = await markPoint(page, title, within);
+  await page.mouse.click(point.x, point.y);
+  await cardOpen(page);
+};
 
 const waitForMarks = (page, count = 1) => page.waitForFunction((min) => {
   const host = document.querySelector('#spell-squid-host');
@@ -177,13 +221,13 @@ const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await firefox.launch();
 
-async function open(fixture) {
+async function open(fixture, { storage = null } = {}) {
   const page = await browser.newPage();
+  if (storage) await page.addInitScript(`window.__stubStorage = ${JSON.stringify(storage)};`);
   await page.addInitScript(STUB);
   await page.goto(`${base}/fixtures/${fixture}`);
   await page.addScriptTag({ path: join(dist, 'content.js') });
   await page.waitForFunction(() => (window.__spellSquid?.state?.sessions?.size ?? 0) > 0);
-  await page.waitForFunction(() => document.querySelector('#spell-squid-host') !== null);
   return page;
 }
 
@@ -191,12 +235,10 @@ try {
   await test('the dictionary loads in the page and is Australian English', async () => {
     const page = await open('gmail-compose.html');
     const info = await page.evaluate(() => ({
-      size: window.__spellSquid.state.checker.dictionarySize,
-      colour: window.__spellSquid.state.checker.verdict('colour'),
-      color: window.__spellSquid.state.checker.verdict('color'),
-      suggest: window.__spellSquid.state.checker.suggest('color')[0],
+      colour: window.__spellSquid.getChecker().verdict('colour'),
+      color: window.__spellSquid.getChecker().verdict('color'),
+      suggest: window.__spellSquid.getChecker().suggest('color')[0],
     }));
-    assert.ok(info.size > 40000, `dictionary size ${info.size}`);
     assert.equal(info.colour, 'good');
     assert.equal(info.color, 'bad');
     assert.equal(info.suggest, 'colour');
@@ -205,10 +247,7 @@ try {
 
   await test('gmail compose body is underlined, non-editable regions are not', async () => {
     const page = await open('gmail-compose.html');
-    await page.waitForFunction(() => {
-      const host = document.querySelector('#spell-squid-host');
-      return host.shadowRoot.querySelectorAll('.mark').length >= 6;
-    }, null, { timeout: 8000 });
+    await waitForMarks(page, 6);
     const titles = await markTitles(page);
     // body: recieve, color, wonderfull, teh, "is is"; subject: color.
     // The signature is contenteditable=false, the URL and email are masked,
@@ -254,11 +293,7 @@ try {
   await test('clicking a squiggle opens the card with the Australian form first', async () => {
     const page = await open('gmail-compose.html');
     await waitForMarks(page, 5);
-    await page.locator('.mark[title="color"]').first().click();
-    await page.waitForFunction(() => {
-      const card = document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card');
-      return card && !card.hidden;
-    });
+    await openCard(page, 'color');
     const card = await cardState(page);
     assert.equal(card.word, 'color');
     assert.equal(card.label, 'American spelling');
@@ -284,7 +319,7 @@ try {
 
     // Click the top of the word — over the letters, far above the squiggle.
     await page.mouse.click(target.left + target.width / 2, target.top + 3);
-    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    await cardOpen(page);
     const card = await cardState(page);
     assert.equal(card.word, 'color');
     await page.close();
@@ -293,12 +328,9 @@ try {
   await test('picking a suggestion replaces the word and fires an input event', async () => {
     const page = await open('gmail-compose.html');
     await waitForMarks(page, 5);
-    await page.locator('.mark[title="color"]').first().click();
-    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
-    await page.evaluate(() => {
-      window.__inputEvents.length = 0;
-      document.querySelector('#spell-squid-host').shadowRoot.querySelector('.row').click();
-    });
+    await openCard(page, 'color');
+    await page.evaluate(() => { window.__inputEvents.length = 0; });
+    await cardClick(page, '.row');
     await page.waitForFunction(() => document.querySelector('.Am').innerText.includes('colour'));
     const text = await bodyText(page);
     assert.ok(text.includes('the colour report'), text);
@@ -326,8 +358,7 @@ try {
   await test('adding to the personal dictionary persists and clears the mark', async () => {
     const page = await open('gmail-compose.html');
     await waitForMarks(page, 5);
-    await page.locator('.mark[title="wonderfull"]').first().click();
-    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    await openCard(page, 'wonderfull');
     await cardClick(page, '[data-action="add"]');
     await page.waitForFunction(() => {
       const host = document.querySelector('#spell-squid-host');
@@ -341,8 +372,7 @@ try {
   await test('a repeated word offers Remove word and fixes it', async () => {
     const page = await open('gmail-compose.html');
     await waitForMarks(page, 5);
-    await page.locator('.mark[title="Repeated word: is"]').first().click();
-    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    await openCard(page, 'Repeated word: is');
     const card = await cardState(page);
     assert.equal(card.label, 'Repeated word');
     assert.deepEqual(card.actions, ['Remove word', 'Ignore']);
@@ -376,8 +406,7 @@ try {
   await test('escape closes the card', async () => {
     const page = await open('gmail-compose.html');
     await waitForMarks(page, 5);
-    await page.locator('.mark[title="color"]').first().click();
-    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    await openCard(page, 'color');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
     await page.close();
@@ -429,8 +458,7 @@ try {
       return [...host.shadowRoot.querySelectorAll('.mark')].some((m) => m.title === 'Squidleigh');
     }, null, { timeout: 8000 });
 
-    await page.locator('.mark[title="Squidleigh"]').first().click();
-    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    await openCard(page, 'Squidleigh');
     const card = await cardState(page);
     assert.equal(card.label, 'Not in dictionary');
     assert.equal(card.word, 'Squidleigh');
@@ -503,8 +531,7 @@ try {
     const page = await open('gmail-compose-resize.html');
     await waitForMarks(page, 4);
     await marksOnWords(page);
-    await page.locator('.mark[title="color"]').first().click();
-    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    await openCard(page, 'color');
     const read = () => page.evaluate(() => {
       const host = document.querySelector('#spell-squid-host');
       const card = host.shadowRoot.querySelector('.card');
@@ -538,18 +565,16 @@ try {
     assert.ok(stats.issues >= 10, `issues: ${stats.issues}`);
 
     // "Its a lovely day" — every word is spelled correctly, but "Its" is wrong.
-    await page.locator('.mark[title="Wrong word? Its → It\'s"]').first().click();
-    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    await openCard(page, 'Wrong word? Its → It\'s');
     const card = await cardState(page);
     assert.equal(card.label, 'Wrong word?');
     assert.equal(card.word, 'Its');
     assert.deepEqual(card.rows, ["It's"]);
-    assert.deepEqual(card.actions, ['Add to dictionary', 'Ignore']);
+    // "Its" is in the dictionary already; adding it would change nothing.
+    assert.deepEqual(card.actions, ['Ignore']);
     // Picking the correction rewrites the word and fires an input event.
-    await page.evaluate(() => {
-      window.__inputEvents.length = 0;
-      document.querySelector('#spell-squid-host').shadowRoot.querySelector('.row').click();
-    });
+    await page.evaluate(() => { window.__inputEvents.length = 0; });
+    await cardClick(page, '.row');
     await page.waitForFunction(() => document.querySelector('.Am').innerText.includes("It's a lovely day"));
     const events = await page.evaluate(() => window.__inputEvents.slice());
     assert.ok(events.length >= 1, 'no input event reached the editor');
@@ -568,8 +593,7 @@ try {
     assert.ok(titles.includes('Repeated word: the'), `titles: ${JSON.stringify(titles)}`);
 
     // The capitalisation card offers the capitalised word.
-    await page.locator('.mark[title="Capitalise: World"]').first().click();
-    await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
+    await openCard(page, 'Capitalise: World');
     const card = await cardState(page);
     assert.equal(card.label, 'Capitalisation');
     assert.deepEqual(card.rows, ['World']);
@@ -584,6 +608,277 @@ try {
     assert.equal(after, before, 'compose body HTML changed');
     const inside = await page.evaluate(() => document.querySelector('.Am').querySelectorAll('[data-spell-squid]').length);
     assert.equal(inside, 0);
+    await page.close();
+  });
+  /* ------------------------------------------------- clicks and the caret */
+
+  const caretIn = (page) => page.evaluate(() => {
+    const selection = getSelection();
+    return { text: selection.anchorNode?.nodeValue, offset: selection.anchorOffset, collapsed: selection.isCollapsed };
+  });
+
+  await test('a click in a flagged word puts the caret there, and typing continues from it', async () => {
+    const page = await open('gmail-compose.html');
+    await waitForMarks(page, 6);
+    // Between "wonder" and "full" of "wonderfull".
+    const point = await page.evaluate(() => {
+      const node = [...document.querySelectorAll('.Am div')].map((d) => d.lastChild)
+        .find((n) => n?.nodeValue?.includes('wonderfull'));
+      const range = document.createRange();
+      const at = node.nodeValue.indexOf('wonderfull') + 6;
+      range.setStart(node, at);
+      range.setEnd(node, at);
+      const box = range.getBoundingClientRect();
+      return { x: box.left, y: box.top + box.height / 2, at };
+    });
+    await page.mouse.click(point.x, point.y);
+    await cardOpen(page);
+    const caret = await caretIn(page);
+    assert.ok(caret.collapsed && caret.text.includes('wonderfull'), JSON.stringify(caret));
+    assert.equal(caret.offset, point.at, 'caret should be where the click landed');
+    assert.equal(await page.evaluate(() => document.activeElement.className.includes('Am')), true);
+
+    // Typing goes to the word, and dismisses the card.
+    await page.keyboard.type('X');
+    assert.ok((await bodyText(page)).includes('wonderXfull'), await bodyText(page));
+    assert.equal(await cardState(page), null, 'the card should close when typing resumes');
+    await page.close();
+  });
+
+  await test('double-click selects a flagged word, and a second click only moves the caret', async () => {
+    const page = await open('gmail-compose.html');
+    await waitForMarks(page, 6);
+    const point = await markPoint(page, 'recieve', '.Am');
+    await page.mouse.dblclick(point.x, point.y);
+    assert.equal(await page.evaluate(() => getSelection().toString().trim()), 'recieve');
+    assert.equal(await cardState(page), null, 'a double-click is a selection, not a request for the card');
+
+    await page.waitForTimeout(600); // past the double-click interval
+    await page.mouse.click(point.x, point.y);
+    await cardOpen(page);
+    await page.waitForTimeout(600);
+    await page.mouse.click(point.x + 8, point.y);
+    assert.equal(await cardState(page), null, 'clicking the open word again should close the card');
+    assert.equal((await caretIn(page)).collapsed, true);
+    await page.close();
+  });
+
+  await test('dragging across a flagged word selects text', async () => {
+    const page = await open('gmail-compose.html');
+    await waitForMarks(page, 6);
+    const point = await markPoint(page, 'recieve', '.Am');
+    await page.mouse.move(point.x - 15, point.y);
+    await page.mouse.down();
+    await page.mouse.move(point.x + 15, point.y, { steps: 4 });
+    await page.mouse.up();
+    assert.ok((await page.evaluate(() => getSelection().toString())).length > 1);
+    assert.equal(await cardState(page), null);
+    await page.close();
+  });
+
+  /* ------------------------------------------------------------ regressions */
+
+  await test('the card acts on the editor it was opened from, not the first one', async () => {
+    const page = await open('gmail-compose.html');
+    await waitForMarks(page, 6);
+    await openCard(page, 'recieve', '.Am');
+    await page.keyboard.press('Escape');
+    await openCard(page, 'color', 'input[name="subjectbox"]');
+    await cardClick(page, '.row');
+    await page.waitForFunction(() => document.querySelector('input[name="subjectbox"]').value.includes('colour'));
+    assert.equal(await page.evaluate(() => document.querySelector('input[name="subjectbox"]').value), 'Quarterly colour figures');
+    assert.ok((await bodyText(page)).includes('recieve the color report'), 'the body must be untouched');
+    // The replacement is an ordinary edit: undo restores it.
+    await page.keyboard.press('Control+z');
+    assert.equal(await page.evaluate(() => document.querySelector('input[name="subjectbox"]').value), 'Quarterly color figures');
+    await page.close();
+  });
+
+  await test('replacing a styled word keeps the spaces around it', async () => {
+    const cases = {
+      'I <b>recieve</b> the report': ['recieve', 'I receive the report'],
+      'the <b>colo</b>r report': ['color', 'the colour report'],
+      'the colo<b>r</b> report': ['color', 'the colour report'],
+      'the <b>col</b><i>or</i> report': ['color', 'the colour report'],
+      'it <b>is</b> <i>is</i> fine': ['Repeated word: is', 'it is fine'],
+      '<b>recieve</b>': ['recieve', 'receive'],
+    };
+    const page = await open('gmail-compose.html');
+    for (const [html, [title, want]] of Object.entries(cases)) {
+      await page.evaluate((markup) => {
+        const body = document.querySelector('.Am');
+        body.innerHTML = `<div>${markup}</div>`;
+        window.__spellSquid.state.sessions.get(body).check();
+      }, html);
+      await openCard(page, title);
+      await cardClick(page, title.startsWith('Repeated') ? '[data-action="remove"]' : '.row');
+      assert.equal(await bodyText(page), want, html);
+    }
+    await page.close();
+  });
+
+  await test('escape closes the card without reaching the page', async () => {
+    const page = await open('gmail-compose.html');
+    await waitForMarks(page, 6);
+    await page.evaluate(() => {
+      window.__escapes = 0;
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__escapes += 1; }, true);
+    });
+    await openCard(page, 'recieve');
+    await page.keyboard.press('Escape');
+    assert.equal(await cardState(page), null);
+    assert.equal(await page.evaluate(() => window.__escapes), 0, 'Gmail would have closed the compose window');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => window.__escapes), 1, 'with no card open, Escape belongs to the page');
+    await page.close();
+  });
+
+  await test('a page script cannot read the overlay or press its buttons', async () => {
+    const page = await open('gmail-compose.html#closed');
+    await page.waitForFunction(() => document.querySelector('#spell-squid-host'));
+    assert.equal(await page.evaluate(() => document.querySelector('#spell-squid-host').shadowRoot), null);
+    await page.close();
+
+    const open2 = await open('gmail-compose.html');
+    await waitForMarks(open2, 6);
+    await openCard(open2, 'recieve');
+    await open2.evaluate(() => {
+      document.querySelector('#spell-squid-host').shadowRoot.querySelector('[data-action="add"]').click();
+    });
+    await open2.waitForTimeout(100);
+    assert.equal(await open2.evaluate(() => window.__stubStorage.personal), undefined);
+    await open2.close();
+  });
+
+  await test('nothing identifies the install, and diagnostics are off by default', async () => {
+    const page = await open('gmail-compose.html', { storage: {} });
+    await waitForMarks(page, 6);
+    const { html, attributes } = await page.evaluate(() => ({
+      html: [...document.querySelectorAll('style')].map((s) => s.textContent).join(''),
+      attributes: document.documentElement.getAttributeNames().filter((n) => n.includes('spell-squid')),
+    }));
+    assert.ok(!html.includes('SpellSquid'), 'a font URL would expose the per-install extension UUID');
+    assert.deepEqual(attributes, []);
+    await page.close();
+  });
+
+  await test('turning the extension off gives the page its spellcheck back', async () => {
+    const page = await open('gmail-compose.html');
+    await waitForMarks(page, 6);
+    const native = () => page.evaluate(() => document.querySelector('.Am').getAttribute('spellcheck'));
+    assert.equal(await native(), 'false');
+    await page.evaluate(() => window.browser.storage.local.set({ enabled: false }));
+    assert.equal(await native(), 'true');
+    assert.equal(await page.evaluate(() => window.__spellSquid.state.sessions.size), 0);
+    await page.evaluate(() => window.browser.storage.local.set({ enabled: true }));
+    await waitForMarks(page, 6);
+    await page.close();
+  });
+
+  await test('marks in a caret-discovered editor outlive its focus', async () => {
+    const page = await open('caret-editor.html');
+    assert.equal(await page.evaluate(() => document.querySelectorAll('[contenteditable]').length), 0);
+    await page.locator('#body').click();
+    await page.keyboard.type('I recieve the color report.');
+    await waitForMarks(page, 2);
+    await page.locator('#subject').click();
+    await page.waitForTimeout(900); // long enough for the focus-triggered rescan
+    assert.equal((await marksIn(page)).length, 2, 'marks vanished when focus moved to the subject');
+    await page.close();
+  });
+
+  await test('fields that never hold prose are not read', async () => {
+    const page = await open('fields.html');
+    await waitForMarks(page, 3);
+    await page.locator('#reveal').click();
+    await page.locator('#secret').click();
+    await page.waitForTimeout(900);
+    const attached = await page.evaluate(() => [...window.__spellSquid.state.sessions.keys()].map((el) => el.id).sort());
+    assert.deepEqual(attached, ['boxed', 'research', 'tall']);
+    await page.close();
+  });
+
+  await test('field marks sit on their words whatever the page CSS does', async () => {
+    const page = await open('fields.html');
+    await waitForMarks(page, 3);
+    for (const id of ['tall', 'boxed']) {
+      const { mark, field } = await page.evaluate((fieldId) => {
+        const box = document.getElementById(fieldId).getBoundingClientRect();
+        const marks = [...document.querySelector('#spell-squid-host').shadowRoot.querySelectorAll('.mark')]
+          .map((m) => m.getBoundingClientRect())
+          .filter((m) => m.top + m.height / 2 > box.top && m.top + m.height / 2 < box.bottom);
+        return { mark: marks[0] && marks[0].toJSON(), field: box.toJSON() };
+      }, id);
+      assert.ok(mark, `${id} has no mark`);
+      if (id === 'tall') {
+        const offCentre = (mark.top + mark.bottom) / 2 - (field.top + field.bottom) / 2;
+        assert.ok(Math.abs(offCentre) <= 3, `mark is ${offCentre}px off the centred text`);
+      } else {
+        // "teh" wraps to the second line only when the mirror has the field's width.
+        assert.ok(mark.left - field.left < 40, `mark at ${mark.left - field.left}px, expected the line start`);
+      }
+    }
+    await page.close();
+  });
+
+  await test('a word is never replaced after the text under it changed', async () => {
+    const page = await open('gmail-compose.html');
+    await waitForMarks(page, 6);
+    const result = await page.evaluate(() => {
+      const input = document.querySelector('input[name="subjectbox"]');
+      const session = window.__spellSquid.state.sessions.get(input);
+      const [issue] = session.issues;
+      input.value = 'Something else entirely';
+      session.replace(issue, 'colour');
+      return input.value;
+    });
+    assert.equal(result, 'Something else entirely');
+    await page.close();
+  });
+
+  await test('closed editors are released', async () => {
+    const page = await open('gmail-compose.html');
+    await waitForMarks(page, 6);
+    await page.evaluate(() => document.querySelector('.Am').remove());
+    await page.waitForFunction(() => window.__spellSquid.state.sessions.size === 1, null, { timeout: 3000 });
+    assert.equal(await page.evaluate(() => window.__spellSquid.state.overlay.groups.size), 1);
+    await page.close();
+  });
+
+  await test('a new editor is found on a page that never stops changing', async () => {
+    const page = await open('gmail-compose.html');
+    await page.evaluate(() => {
+      const ticker = document.body.appendChild(document.createElement('div'));
+      setInterval(() => ticker.replaceChildren(document.createElement('b')), 50);
+      const area = document.createElement('textarea');
+      area.id = 'late';
+      area.value = 'teh late one';
+      document.body.append(area);
+    });
+    await page.waitForFunction(() => window.__spellSquid.state.sessions.has(document.getElementById('late')), null, { timeout: 3000 });
+    await page.close();
+  });
+
+  await test('the dictionary is not loaded until there is something to check', async () => {
+    const page = await open('fields.html#empty');
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => window.__spellSquid.state.checker), null);
+    await page.close();
+  });
+
+  await test('the popup shows the last check and edits the personal dictionary', async () => {
+    const page = await browser.newPage();
+    await page.addInitScript(`window.__stubStorage = { personal: ['Zorp'], lastError: { message: 'old', at: 1 },
+      stats: { host: 'mail.google.com', words: 412, issues: 3, at: 2 } };`);
+    await page.addInitScript(STUB);
+    await page.goto(`${base}/popup/popup.html`);
+    await page.waitForFunction(() => document.querySelector('#status').textContent.includes('412 words'));
+    await page.fill('#new-word', 'blorp Zorp quux');
+    await page.click('#add button');
+    await page.waitForFunction(() => document.querySelectorAll('#words .word').length === 3);
+    await page.click('[title="Remove Zorp"]');
+    await page.waitForFunction(() => document.querySelectorAll('#words .word').length === 2);
+    assert.deepEqual(await page.evaluate(() => window.__stubStorage.personal), ['blorp', 'quux']);
     await page.close();
   });
 } finally {

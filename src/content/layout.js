@@ -76,14 +76,10 @@ export class LayoutWatcher {
     for (const session of this.sessions) this.keys.set(session, this.#sample(session));
   }
 
-  dispose() {
-    if (this.frame) cancelAnimationFrame(this.frame);
-    this.frame = 0;
-    this.framesLeft = 0;
-    this.observer?.disconnect();
-    this.sessions.clear();
-    this.keys.clear();
-    this.targets.clear();
+  /** With nothing underlined there is nothing to keep in place. */
+  #hasMarks() {
+    for (const session of this.sessions) if (session.issues.length) return true;
+    return false;
   }
 
   #observed() {
@@ -95,7 +91,7 @@ export class LayoutWatcher {
   }
 
   #schedule() {
-    if (this.frame || this.framesLeft <= 0 || !this.sessions.size) return;
+    if (this.frame || this.framesLeft <= 0 || !this.#hasMarks()) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       // Still moving (a transition, a drag, a row animating shut) keeps the

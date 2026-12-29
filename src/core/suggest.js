@@ -12,6 +12,8 @@
  * opened), never on the keystroke path.
  * ------------------------------------------------------------------------ */
 
+import { phoneticKey } from './phonetic.js';
+
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz';
 
 /* QWERTY adjacency by physical key position. Rows are staggered, so a key's
@@ -50,6 +52,21 @@ const COST_INDEL = 0.9;
 const COST_ADJACENT = 0.55;
 const COST_VOWEL = 0.7;
 const COST_FAR = 1.0;
+const COST_APOSTROPHE = 0.3; // "dont" → "don't"
+const COST_SPLIT = 0.4; // "alot" → "a lot"
+const COST_PROPER = 0.5; // extra for a capitalised answer to a lowercase word
+
+/* Past this length the two-edit sweep costs hundreds of milliseconds and the
+ * token is a pasted identifier, not a typo. */
+export const MAX_SUGGEST_LENGTH = 24;
+
+/* The furthest a sound-alike may be from what was typed: "fone" → "phone" is
+ * close, but a shared skeleton alone also links "bat" and "beauty". */
+const MAX_PHONETIC_DISTANCE = 3.3;
+
+const CONTRACTION = /(?:n't|'(?:re|ve|ll|m|d|s))$/;
+
+export const capitalise = (word) => word[0].toUpperCase() + word.slice(1);
 
 function substitutionCost(a, b) {
   if (a === b) return 0;
@@ -138,6 +155,24 @@ function isConfidentEdit(edit, word) {
   return false;
 }
 
+/** "dont" → "don't": every place an apostrophe could have been left out. */
+function* missingApostrophes(lower) {
+  for (let i = 1; i < lower.length; i += 1) {
+    const text = `${lower.slice(0, i)}'${lower.slice(i)}`;
+    if (CONTRACTION.test(text)) yield text;
+  }
+}
+
+/** "alot" → "a lot": two everyday words with the space left out. */
+function* missingSpaces(lower) {
+  if (lower.length < 4) return;
+  for (let i = 1; i < lower.length; i += 1) {
+    const head = lower.slice(0, i);
+    const tail = lower.slice(i);
+    if (COMMON_WORDS.has(head) && COMMON_WORDS.has(tail)) yield `${head} ${tail}`;
+  }
+}
+
 /**
  * Dictionary-valid neighbours of `word`.
  *
@@ -147,15 +182,20 @@ function isConfidentEdit(edit, word) {
  * length lower bound skips the edit-distance DP for candidates that cannot
  * compete, so the expensive part runs on a handful of words, not thousands.
  *
- * @param {object} spell nspell instance
+ * @param {{correct: (word: string) => boolean}} spell
  * @param {string} word
- * @param {{deep?: boolean}} [opts] deep runs the two-edit sweep
+ * @param {{deep?: boolean, soundsLike?: (word: string) => string[]}} [opts]
+ *   deep runs the two-edit sweep; soundsLike supplies phonetic candidates
  * @returns {Array<{text: string, distance: number, confident: boolean}>}
  */
-export function neighbours(spell, word, { deep = false } = {}) {
+export function neighbours(spell, word, { deep = false, soundsLike = null } = {}) {
   const lower = word.toLowerCase();
   const found = new Map();
   let best = Infinity;
+  const record = (text, distance, confident) => {
+    found.set(text, { text, distance, confident, letters: [...text.toLowerCase()].sort().join('') });
+    if (distance < best) best = distance;
+  };
   const consider = (text, confident) => {
     if (text === lower || text.length < 2) return;
     const known = found.get(text);
@@ -167,20 +207,38 @@ export function neighbours(spell, word, { deep = false } = {}) {
     const floor = Math.abs(text.length - lower.length) * COST_INDEL;
     if (floor > best + 0.6) return;
     if (!spell.correct(text)) return;
-    const distance = editDistance(lower, text);
-    found.set(text, { text, distance, confident, letters: [...text].sort().join('') });
-    if (distance < best) best = distance;
+    record(text, editDistance(lower, text), confident);
   };
 
+  for (const text of missingApostrophes(lower)) {
+    const form = [text, capitalise(text)].find((candidate) => spell.correct(candidate));
+    if (form) record(form, COST_APOSTROPHE, true);
+  }
+  for (const text of missingSpaces(lower)) record(text, COST_SPLIT, false);
+
   const first = edits1(lower);
-  for (const edit of first) consider(edit.text, isConfidentEdit(edit, lower));
+  for (const edit of first) {
+    consider(edit.text, isConfidentEdit(edit, lower));
+    // "austraila" → "Australia": the dictionary only knows the capitalised form.
+    if (!deep || edit.text.length < 3 || found.has(edit.text)) continue;
+    const proper = capitalise(edit.text);
+    if (!found.has(proper) && spell.correct(proper)) {
+      record(proper, editDistance(lower, edit.text) + COST_PROPER, false);
+    }
+  }
+
+  for (const text of soundsLike?.(lower) ?? []) {
+    if (text === lower || found.has(text) || !spell.correct(text)) continue;
+    const distance = editDistance(lower, text);
+    if (distance <= MAX_PHONETIC_DISTANCE) record(text, distance, false);
+  }
 
   // A transposition is the strongest typo signal there is; when distance 1
   // already found one, the answer is in hand. Otherwise the intended word may
   // still be two edits away ("yatch" → "hatch" is a near-key hit, but the word
   // being aimed at is "yacht"), so keep looking.
   const transposed = [...found.values()].some((entry) => entry.confident && entry.distance <= COST_TRANSPOSE + 1e-9);
-  if (!deep || transposed) return [...found.values()];
+  if (!deep || transposed || lower.length > MAX_SUGGEST_LENGTH) return [...found.values()];
 
   const second = new Set();
   for (const edit of first) {
@@ -201,6 +259,13 @@ export function neighbours(spell, word, { deep = false } = {}) {
 export function hasConfidentNeighbour(spell, word) {
   const lower = word.toLowerCase();
   const allCaps = /^\p{Lu}+$/u.test(word);
+  // "Dont" and "Im" are contractions, not names; "IM" and "IVE" may be initials.
+  if (!allCaps) {
+    for (const text of missingApostrophes(lower)) {
+      if (!text.endsWith("'s") && !text.endsWith("'d")
+        && (spell.correct(text) || spell.correct(capitalise(text)))) return true;
+    }
+  }
   for (const edit of edits1(lower)) {
     if (!isConfidentEdit(edit, lower)) continue;
     if (allCaps && edit.kind === 'replace') continue;
@@ -246,18 +311,42 @@ const COMMON_WORDS = new Set(('a about after again all also always am an and any
   + 'length library licence management misspell occurrence opportunity parallel piece pleasant preferred prominent '
   + 'pronunciation questionnaire readable really receipt regardless remember repetitive rhythm secretary similar '
   + 'sincerely speech strategy supersede tattoo tendency threshold unfortunately unnecessary vengeance vicious '
-  + 'warrant yacht receive relief relieve').split(/\s+/));
+  + 'warrant relief relieve able above across add age ago against agree almost along already although among answer '
+  + 'anyone anything around ask away back bad became become begin behind believe best better between big bit body '
+  + 'book both bring build buy call came care case change check child children city clear close country couple course '
+  + 'cut days decide different doing door during early easy either else end enough evening ever everyone everything '
+  + 'example face fact fall family far fast feel felt few fine follow food form found free full game general girl '
+  + 'given going gone group hand happen happy hard having head hear heard help high hold home hope hour house however '
+  + 'idea important instead job keep kind knew large last late later least leave left less let letter life light line '
+  + 'live local lost lot love main matter mean meet meeting might mind minute moment money month morning move name '
+  + 'near need never next nice night nothing number often old once open order others outside paper part pay perhaps '
+  + 'phone place plan play please point possible power present problem public put question quick quite rather read '
+  + 'ready real reason remain report rest right room run saw school second seem seen send sent set several short show '
+  + 'side simple since small someone something sometimes soon sorry sort start stay stop story sure system tell thank '
+  + 'thanks thought three together told took toward true try turn under understand update used usual wait walk want '
+  + 'water week weekend well white whole why wife without woman wonder word work world write wrong year yes yet young '
+  + 'yourself').split(/\s+/));
+
+/* Everyday vocabulary, a contraction, or two everyday words run together. */
+const isCommon = (text) => COMMON_WORDS.has(text) || CONTRACTION.test(text) || text.includes(' ');
 
 /** Rank weight for a candidate: smaller is better. */
-function score(entry, letters) {
+function score(entry, letters, sound) {
   let value = entry.distance;
+  const common = isCommon(entry.text);
+  if (phoneticKey(entry.text) === sound) {
+    // Someone spelling by ear lands several edits from an everyday word
+    // ("enuff" → "enough"), so those edits count for a third.
+    if (common) value /= 3;
+    value -= 0.3;
+  }
   // A transposition or a moved letter keeps the same letters; a substitution
   // does not. "yatch" → "yacht" rearranges, "yatch" → "hatch" replaces, and the
   // rearrangement is what someone typing too fast actually did.
   if (entry.letters === letters) value -= 0.5;
   // Everyday vocabulary is what a typo is overwhelmingly aiming at. This only
   // breaks near-ties; it never accepts a word the dictionary rejected.
-  if (COMMON_WORDS.has(entry.text)) value -= 0.6;
+  if (common) value -= 0.6;
   return value;
 }
 
@@ -269,6 +358,7 @@ function score(entry, letters) {
 export function rank(word, candidates) {
   const lower = word.toLowerCase();
   const letters = [...lower].sort().join('');
+  const sound = phoneticKey(lower);
   const prefix = (text) => {
     let i = 0;
     while (i < lower.length && i < text.length && lower[i] === text[i]) i += 1;
@@ -279,8 +369,8 @@ export function rank(word, candidates) {
     while (i < lower.length && i < text.length && lower[lower.length - 1 - i] === text[text.length - 1 - i]) i += 1;
     return i;
   };
-  return [...candidates].sort((a, b) => {
-    const d = score(a, letters) - score(b, letters);
+  return candidates.map((entry) => ({ ...entry, score: score(entry, letters, sound) })).sort((a, b) => {
+    const d = a.score - b.score;
     if (Math.abs(d) > 1e-9) return d;
     const p = prefix(b.text) - prefix(a.text);
     if (p) return p;

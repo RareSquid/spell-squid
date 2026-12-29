@@ -7,175 +7,208 @@
  * the handful of confusions where the surrounding text makes the intended word
  * unambiguous.
  *
- * Precision is the whole game. A rule fires only when the trigger context
- * cannot be read the other way — "its" before a determiner or a verb is always
- * "it's", but "its" before a noun is a genuine possessive and is left alone.
- * Anything ambiguous is deliberately not flagged: a wrong correction is worse
- * than a missed one, because the user trusts the squiggle.
+ * Precision is the whole game: a wrong correction is worse than a missed one,
+ * because the user trusts the squiggle. Before adding a word to a set, try to
+ * write a correct sentence it would flag ("the factors that affect me"); if you
+ * can, leave it out. test/unit/precision.test.mjs collects those sentences.
  *
  * DOM-free and data-driven, like the rest of core/. Add a rule by adding data.
  * ------------------------------------------------------------------------ */
 
-/* Words that can follow a possessive "its" only if it is really "it is".
- * Determiners, auxiliaries and the adverbs that sit between them. */
-const ITS_CONTRACTION_AFTER = new Set(('a an the not been being going got goten very really quite just still now '
-  + 'always never also only probably definitely actually certainly surely perhaps maybe almost hardly barely '
-  + 'rather pretty fairly extremely incredibly absolutely completely totally entirely nearly about around '
-  + 'already yet ever even again soon later today tomorrow tonight yesterday here there everywhere nowhere '
-  + 'all both each either neither any some many much more most less least few several such what who how why '
-  + 'when where which that this these those my your his her our their its').split(/\s+/));
+const words = (...lists) => new Set(lists.join(' ').split(/\s+/));
 
-/* "their" before one of these is "there is/are/was…": a possessive cannot be
- * followed by a finite verb. "will" is excluded on purpose — "their will to
- * survive" is a real noun phrase. */
-const THERE_VERBS = new Set(('is are was were has have had can could should must may might do does did '
-  + 'would shall ought need dare used').split(/\s+/));
+const NEGATIVE_MODALS = "won't can't cannot couldn't wouldn't shouldn't mustn't mightn't needn't don't didn't doesn't";
+const MODALS = `will would shall can could may might must should ought gonna ${NEGATIVE_MODALS}`;
+const DETERMINERS = 'a an the this these those my your his her our their its it them us you any all';
+
+/* "its" before one of these can only be "it is" / "it has". Words that also
+ * open a noun phrase ("its many users", "its most popular") are left out. */
+const ITS_CONTRACTION_AFTER = words('a an the not been being going got gotten just probably definitely actually '
+  + 'certainly surely maybe perhaps always never also about around yet again tomorrow tonight here there '
+  + 'each either neither any some what who how why when where which that this these those '
+  + 'my your his her our their');
+
+/* Degree adverbs are ambiguous on their own: "its very good." is a contraction,
+ * "its very good service" a possessive. They need the phrase to close. */
+const DEGREE_ADVERBS = words('very really quite pretty fairly extremely incredibly absolutely completely totally so too');
+const VERY_NOUNS = words('nature core existence essence heart soul purpose name presence foundation foundations being '
+  + 'survival limits');
+
+/* "their" before one of these is "there is/are/was…". Words that are also nouns
+ * or adjectives ("their need", "their used car", "their will") are left out. */
+const THERE_VERBS = words("is are was were has have had could should may does did would shall ought isn't aren't wasn't "
+  + "weren't hasn't haven't");
 
 /* Comparatives and the fixed phrases that take "than", never "then". */
-const COMPARATIVE_BEFORE_THAN = new Set(('better worse more less fewer greater smaller bigger larger higher lower '
-  + 'older younger newer faster slower easier harder sooner later longer shorter stronger weaker cheaper dearer '
+const COMPARATIVES = words('better worse more less fewer greater smaller bigger larger higher lower '
+  + 'older younger newer faster slower easier harder sooner longer shorter stronger weaker cheaper dearer '
   + 'richer poorer happier sadder busier freer safer cleaner brighter darker heavier lighter thicker thinner '
-  + 'wider narrower deeper shallower nearer farther further rather other else').split(/\s+/));
+  + 'wider narrower deeper shallower nearer farther further rather other');
 
-/* Determiners and adjectives that make "affect" the noun "effect". The verb
- * "affect" follows a subject or a modal, never a determiner. */
-const EFFECT_BEFORE = new Set(('a an the this that any no some each every either neither one positive negative '
-  + 'side profound significant direct indirect adverse lasting immediate potential desired unintended cumulative '
-  + 'net overall real visible noticeable measurable substantial considerable minimal little much great huge major '
-  + 'minor serious damaging harmful beneficial good bad ill profound knock-on ripple flow-on downstream upstream '
-  + 'added bonus marginal negligible dramatic marked striking obvious clear apparent evident likely possible '
-  + 'probable expected unexpected surprising remarkable extraordinary ordinary usual normal typical special '
-  + 'particular specific general broad narrow wide deep shallow strong weak powerful mild severe acute chronic '
-  + 'temporary permanent lasting enduring fleeting brief short long term short-term long-term').split(/\s+/));
-
-/* Modals and auxiliaries after which "loose" is the verb "lose". */
-const LOSE_BEFORE = new Set(('will would shall can could may might must should ought gonna '
-  + "won't can't couldn't wouldn't shouldn't mustn't mightn't needn't daren't "
-  + "don't didn't doesn't hasn't haven't hadn't isn't aren't wasn't weren't").split(/\s+/));
+/* Determiners and adjectives that make "affect" the noun "effect". "this" and
+ * "that" are out: "how does this affect me", "factors that affect it". */
+const EFFECT_BEFORE = words('a an the no some positive negative side profound significant direct indirect adverse '
+  + 'lasting immediate potential desired unintended cumulative net real visible noticeable measurable substantial '
+  + 'considerable minimal little great huge major minor serious damaging harmful beneficial good bad ill knock-on '
+  + 'ripple flow-on downstream upstream added marginal negligible dramatic marked striking obvious apparent '
+  + 'expected unexpected surprising remarkable special particular strong weak powerful mild severe temporary '
+  + 'permanent long-term short-term');
 
 /* Determiners and copulas after which "lose" is the adjective "loose". */
-const LOOSE_BEFORE = new Set(('a an the this that any no some each every is are was were be been being am '
-  + 'seem seems seemed look looks looked feel feels felt become becomes became get gets got getting go goes '
-  + 'going went turn turns turned come comes came run runs running ran stay stays stayed remain remains remained '
-  + 'keep keeps kept kept too very so quite rather pretty extremely really fairly somewhat slightly').split(/\s+/));
+const LOOSE_BEFORE = words('a an the is are was were be been being am seem seems seemed look looks looked feel feels felt '
+  + 'become becomes became came comes very');
 
-/* Modals, auxiliaries and coordinating conjunctions after which "practice" is
- * the Australian verb "practise". "and practice piano" joins two verb phrases;
- * the noun would need a determiner ("and a daily practice"). */
-const PRACTISE_BEFORE = new Set(('will would shall can could may might must should ought gonna '
-  + "won't can't couldn't wouldn't shouldn't mustn't mightn't needn't "
-  + "don't didn't doesn't let's lets let please just also always never often sometimes usually rarely "
-  + 'and or but then to wanna hafta gotta').split(/\s+/));
+/* "and practice piano" joins two verb phrases; "theory and practice of law"
+ * joins two nouns. The conjunction and "to" therefore need an object after. */
+const PRACTISE_BEFORE = words(MODALS, "let's please just also always never often sometimes usually rarely wanna hafta gotta");
+const PRACTISE_JOINERS = words('and or but then to');
+const NOT_AN_OBJECT = words('of in for that is are was were at on by with and or to from as which who has have had '
+  + 'before after should can will may must manager managers management nurse nurses guide guides guideline guidelines '
+  + 'note notes question questions test tests exam exams session sessions room rooms');
 
 /* Determiners and possessives after which "practise" is the noun "practice". */
-const PRACTICE_BEFORE = new Set(('a an the this that any no some each every either neither my your his her its our '
-  + 'their best good bad common standard normal usual regular daily weekly monthly annual established accepted '
-  + 'current existing prevailing local international national global industry business professional medical legal '
-  + 'clinical nursing teaching engineering accounting auditing management leadership governance').split(/\s+/));
+const PRACTICE_BEFORE = words('a an the this any some every my your his her its our their best good bad common standard '
+  + 'normal usual regular daily weekly monthly annual established accepted current existing prevailing local '
+  + 'international national global industry business professional medical legal clinical nursing teaching '
+  + 'engineering accounting auditing management leadership governance');
 
-/* Determiners, possessives and the attributive nouns that make "license" the
- * Australian noun "licence". The verb "license" follows a modal or "to", never
- * a determiner, so this is the unambiguous direction. */
-const LICENCE_BEFORE = new Set(('a an the this that any no some each every either neither my your his her its our '
-  + 'their driver drivers driving software business liquor marriage fishing gun pilot medical export import '
-  + 'end-user site creative commons public private personal commercial provisional full current valid expired '
-  + 'suspended revoked renewed new old fake genuine official temporary permanent annual monthly weekly daily '
-  + 'yearly planning professional nursing teaching engineering architectural legal financial banking insurance '
-  + 'travel tour operator vendor supplier manufacturer distributor retailer contractor consultant freelancer '
-  + 'employee employer user customer client patient student teacher doctor nurse pilot captain officer agent '
-  + 'broker dealer trader merchant shop store company firm corporation organization institution agency department '
-  + 'government council authority board committee court lawyer solicitor accountant engineer architect designer '
-  + 'developer programmer contractor vendor supplier distributor retailer operator provider carrier insurer '
-  + 'lessor lessee landlord tenant occupier owner holder applicant licensee licensor').split(/\s+/));
+/* Determiners and attributive nouns that make "license" the noun "licence". */
+const LICENCE_BEFORE = words('a an the this any no some each every my your his her its our their driver drivers '
+  + "driver's driving software business liquor marriage fishing gun pilot medical export import end-user site "
+  + 'commons public private personal commercial provisional full current valid expired suspended revoked renewed new '
+  + 'old fake genuine official temporary permanent annual planning professional open-source');
 
-/* Modals, "to" and coordinating conjunctions after which "licence" is the
- * Australian verb "license". */
-const LICENSE_BEFORE = new Set(('will would shall can could may might must should ought to gonna '
-  + "won't can't couldn't wouldn't shouldn't mustn't mightn't needn't "
-  + "don't didn't doesn't let's lets let please just also always never often sometimes usually rarely "
-  + 'and or but then wanna hafta gotta').split(/\s+/));
+/* Nouns before "advise" that make it "advice". "her" and "any" are out: "let
+ * her advise you". */
+const ADVICE_BEFORE = words('some my your his their our the good bad free legal medical financial professional expert sound');
+
+const COPULAS = words("is are was were am be been isn't aren't wasn't weren't i'm he's she's it's you're we're they're not");
+
+/* Words that show a phrase has ended, so what came before it was complete. */
+const CLOSERS = words('but because to when if that so since although though');
 
 /**
- * @typedef {{word: string, replacement: string, before?: Set<string>, after?: Set<string>}} Rule
- * `before` is the set of words that may precede the trigger; `after` the set
- * that may follow it. A rule with neither fires on the word alone.
+ * @typedef {object} Rule
+ * @property {string} word the trigger, lowercase with a straight apostrophe
+ * @property {string} replacement
+ * @property {Set<string>} [before] words that may precede the trigger
+ * @property {Set<string>} [notBefore] words that must not precede it
+ * @property {Set<string>} [after] words that may follow it
+ * @property {Set<string>} [notAfter] words that must not follow it
+ * @property {Set<string>} [then] words that may come two after it
+ * @property {Set<string>} [notThen] words that must not come two after it
+ * @property {boolean} [followed] a word must follow directly
+ * @property {boolean} [closes] the phrase must end after the next word
+ *   (`after` set) — see phraseCloses
+ * @property {boolean} [notConditional] skip inside an "if … then" sentence
  */
 
 /** @type {Rule[]} */
 const RULES = [
   // its / it's
   { word: 'its', replacement: "it's", after: ITS_CONTRACTION_AFTER },
-  { word: "it's", replacement: 'its', after: new Set(['own']) },
+  { word: 'its', replacement: "it's", after: DEGREE_ADVERBS, notThen: VERY_NOUNS, closes: true },
+  { word: "it's", replacement: 'its', after: words('own') },
   // your / you're
-  { word: 'your', replacement: "you're", after: new Set(['welcome']) },
-  { word: "you're", replacement: 'your', after: new Set(['own']) },
+  { word: 'your', replacement: "you're", after: words('a an the not gonna') },
+  { word: 'your', replacement: "you're", after: words('welcome'), closes: true },
+  { word: "you're", replacement: 'your', after: words('own') },
+  // whose / who's
+  { word: 'whose', replacement: "who's", after: words('a the not been gonna') },
+  { word: "who's", replacement: 'whose', after: words('own') },
   // their / there / they're
   { word: 'their', replacement: 'there', after: THERE_VERBS },
-  { word: 'there', replacement: 'their', after: new Set(['own']) },
-  { word: "they're", replacement: 'their', after: new Set(['own']) },
+  { word: 'there', replacement: 'their', after: words('own') },
+  { word: "they're", replacement: 'their', after: words('own') },
   // than / then
-  { word: 'then', replacement: 'than', before: COMPARATIVE_BEFORE_THAN },
+  { word: 'then', replacement: 'than', before: COMPARATIVES, notConditional: true },
+  // could of → could have
+  {
+    word: 'of',
+    replacement: 'have',
+    before: words("could would should must might couldn't wouldn't shouldn't"),
+    notAfter: words('course necessity'),
+  },
   // affect / effect (noun only)
   { word: 'affect', replacement: 'effect', before: EFFECT_BEFORE },
   // lose / loose
-  { word: 'loose', replacement: 'lose', before: LOSE_BEFORE },
+  { word: 'loose', replacement: 'lose', before: words(MODALS) },
   { word: 'lose', replacement: 'loose', before: LOOSE_BEFORE },
   // Australian practise (verb) / practice (noun)
   { word: 'practice', replacement: 'practise', before: PRACTISE_BEFORE },
+  { word: 'practice', replacement: 'practise', before: PRACTISE_JOINERS, followed: true, notAfter: NOT_AN_OBJECT },
   { word: 'practise', replacement: 'practice', before: PRACTICE_BEFORE },
   // Australian licence (noun) / license (verb)
   { word: 'license', replacement: 'licence', before: LICENCE_BEFORE },
-  { word: 'licence', replacement: 'license', before: LICENSE_BEFORE },
+  { word: 'licence', replacement: 'license', before: words(MODALS) },
+  { word: 'licence', replacement: 'license', before: words('to'), after: words(DETERMINERS) },
+  // advice (noun) / advise (verb)
+  { word: 'advise', replacement: 'advice', before: ADVICE_BEFORE },
+  { word: 'advice', replacement: 'advise', before: words('will would should must can could please') },
+  // missing endings and apostrophes the dictionary cannot see
+  { word: 'suppose', replacement: 'supposed', before: COPULAS, after: words('to') },
+  { word: 'breath', replacement: 'breathe', before: words("can can't cannot could couldn't") },
+  { word: 'wont', replacement: "won't", notBefore: words('his her my your their our its as was is are were'), notAfter: words('to') },
+  { word: 'cant', replacement: "can't", notBefore: words('the a of and religious') },
+  { word: 'weather', replacement: 'whether', after: words('or'), then: words('not') },
 ];
 
 /* Index by the trigger word so a token lookup is O(1), not a scan of rules. */
 const BY_WORD = new Map();
 for (const rule of RULES) {
-  let list = BY_WORD.get(rule.word);
-  if (!list) BY_WORD.set(rule.word, list = []);
-  list.push(rule);
+  const list = BY_WORD.get(rule.word);
+  if (list) list.push(rule);
+  else BY_WORD.set(rule.word, [rule]);
+}
+
+/**
+ * @typedef {object} Context the words around a token, lowercased, each null
+ *   when punctuation or a line break separates it
+ * @property {string|null} prev
+ * @property {string|null} next
+ * @property {string|null} afterNext
+ * @property {boolean} nextEnds punctuation or the end of the text follows `next`
+ * @property {boolean} afterNextEnds the same for `afterNext`
+ * @property {boolean} conditional an "if"/"when" came earlier in the sentence
+ */
+
+/** "its very good." / "your welcome to stay": nothing is left for a possessive to own. */
+function phraseCloses(rule, context) {
+  if (rule.word === 'your') return context.nextEnds || CLOSERS.has(context.afterNext);
+  return context.afterNext !== null && context.afterNextEnds;
+}
+
+function matches(rule, context) {
+  const { prev, next, afterNext } = context;
+  if (rule.before && !rule.before.has(prev)) return false;
+  if (rule.notBefore?.has(prev)) return false;
+  if (rule.after && !rule.after.has(next)) return false;
+  if (rule.followed && next === null) return false;
+  if (rule.notAfter?.has(next)) return false;
+  if (rule.then && !rule.then.has(afterNext)) return false;
+  if (rule.notThen?.has(afterNext)) return false;
+  if (rule.notConditional && context.conditional) return false;
+  return !rule.closes || phraseCloses(rule, context);
 }
 
 /**
  * The context issue for a token, if a rule fires unambiguously.
  *
- * @param {{word: string, start: number, end: number}} token
- * @param {string|null} prevWord lowercased word before the token, or null
- * @param {string|null} nextWord lowercased word after the token, or null
- * @param {(word: string) => boolean} accepts dictionary membership test
- * @returns {{start:number,end:number,word:string,kind:'context',suggestions:string[],reason:string}|null}
+ * @param {{word: string, lower: string, start: number, end: number}} token
+ * @param {Context} context
+ * @returns {{start:number,end:number,word:string,kind:'context',suggestions:string[]}|null}
  */
-export function contextIssue(token, prevWord, nextWord, accepts) {
-  const rules = BY_WORD.get(token.word.toLowerCase());
-  if (!rules) return null;
-  for (const rule of rules) {
-    if (rule.before && (!prevWord || !rule.before.has(prevWord))) continue;
-    if (rule.after && (!nextWord || !rule.after.has(nextWord))) continue;
-    // Both the trigger and the replacement must be real words, or this is a
-    // spelling problem, not a word-choice one.
-    if (!accepts(token.word) || !accepts(rule.replacement)) continue;
-    const replacement = matchTokenCase(token.word, rule.replacement);
-    return {
-      start: token.start,
-      end: token.end,
-      word: token.word,
-      kind: 'context',
-      suggestions: [replacement],
-      reason: `${token.word} → ${replacement}`,
-    };
-  }
-  return null;
+export function contextIssue(token, context) {
+  const rule = BY_WORD.get(token.lower)?.find((candidate) => matches(candidate, context));
+  if (!rule) return null;
+  const { word, start, end } = token;
+  return { start, end, word, kind: 'context', suggestions: [matchTokenCase(word, rule.replacement)] };
 }
 
 /* Mirror the trigger's case so "Its" offers "It's", not "it's". */
 function matchTokenCase(source, target) {
-  const letters = [...source].filter((c) => /\p{L}/u.test(c));
-  if (!letters.length) return target;
-  const upper = letters.filter((c) => /\p{Lu}/u.test(c)).length;
-  if (upper === letters.length) return target.toUpperCase();
-  if (upper === 1 && /\p{Lu}/u.test(source[0])) {
-    return target[0].toUpperCase() + target.slice(1);
-  }
+  if (source.length > 1 && source === source.toUpperCase()) return target.toUpperCase();
+  if (/^\p{Lu}/u.test(source)) return target[0].toUpperCase() + target.slice(1);
   return target;
 }
 

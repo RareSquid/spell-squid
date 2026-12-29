@@ -26,6 +26,9 @@ const TYPES = {
 };
 
 const STUB = `
+  // The overlay's shadow root is closed; open it so this script can look in.
+  const attachShadow = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (init) { return attachShadow.call(this, { ...init, mode: 'open' }); };
   window.__stubStorage = { personal: ['RareSquid', 'squidly'], stats: { host: 'mail.google.com', words: 412, issues: 3, at: Date.now() } };
   window.__stubListeners = [];
   window.browser = {
@@ -80,7 +83,12 @@ await page.waitForFunction(() => {
   return (host?.shadowRoot?.querySelectorAll('.mark').length ?? 0) >= 6;
 });
 await page.screenshot({ path: join(out, 'compose-marks.png') });
-await page.locator('.mark[title="color"]').first().click();
+const point = await page.evaluate(() => {
+  const mark = document.querySelector('#spell-squid-host').shadowRoot.querySelector('.mark[title="color"]');
+  const box = mark.getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+});
+await page.mouse.click(point.x, point.y);
 await page.waitForFunction(() => !document.querySelector('#spell-squid-host').shadowRoot.querySelector('.card').hidden);
 await page.screenshot({ path: join(out, 'compose-card.png') });
 console.log('card rows:', await page.evaluate(() => {

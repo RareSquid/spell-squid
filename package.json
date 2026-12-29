@@ -15,11 +15,11 @@
     "dict": "node scripts/fetch-dict.mjs",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "node --test \"test/unit/**/*.test.mjs\"",
-    "test:e2e": "node test/e2e/run.mjs",
+    "test:e2e": "npm run build && node test/e2e/run.mjs && node test/e2e/addon.mjs",
     "shots": "node test/e2e/screenshots.mjs",
-    "lint": "npx -y web-ext@latest lint --source-dir dist --output text",
-    "firefox": "npm run build && npx -y web-ext@latest run --source-dir dist",
-    "package": "npm run build && npx -y web-ext@latest build --source-dir dist --artifacts-dir dist --overwrite-dest"
+    "lint": "npx -y web-ext@8 lint --source-dir dist --output text",
+    "firefox": "npm run build && npx -y web-ext@8 run --source-dir dist",
+    "package": "npm run build && npx -y web-ext@8 build --source-dir dist --artifacts-dir dist --overwrite-dest"
   },
   "dependencies": {
     "nspell": "^2.1.5"

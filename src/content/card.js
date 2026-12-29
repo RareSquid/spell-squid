@@ -1,17 +1,27 @@
-/* Suggestion card: the popup that opens when a squiggle is clicked. It lives
+/* Suggestion card: the popup that opens when a flagged word is clicked. It lives
  * inside the same shadow root as the marks, so page CSS cannot touch it.
  * Everything is built with DOM APIs — no innerHTML, so a word from the page
  * can never be parsed as markup. */
 
+const LABELS = {
+  repeated: 'Repeated word',
+  unknown: 'Not in dictionary',
+  context: 'Wrong word?',
+  capitalisation: 'Capitalisation',
+  article: 'Article',
+};
+
+/* Kinds where the word itself is what the dictionary does not know. For the
+ * others it is a real word in the wrong place, so adding it would do nothing. */
+const CAN_ADD = new Set(['spelling', 'unknown']);
+
 export class SuggestionCard {
   /**
    * @param {ShadowRoot} root
-   * @param {{onPick: (word: string) => void, onAdd: () => void,
-   *          onIgnore: () => void, onRemove: () => void}} handlers
+   * @param {(type: 'pick'|'add'|'ignore'|'remove', word?: string) => void} onAction
    */
-  constructor(root, handlers) {
-    this.root = root;
-    this.handlers = handlers;
+  constructor(root, onAction) {
+    this.onAction = onAction;
     this.issue = null;
 
     this.el = document.createElement('div');
@@ -36,32 +46,18 @@ export class SuggestionCard {
     this.actionsEl.className = 'actions';
 
     this.el.append(head, this.rowsEl, this.actionsEl);
-    this.root.appendChild(this.el);
+    root.appendChild(this.el);
 
     // Keep the caret in the editor: a mousedown must not move focus.
     this.el.addEventListener('mousedown', (event) => event.preventDefault());
     this.el.addEventListener('click', (event) => this.#onClick(event));
-    this.el.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') this.hide();
-    });
-  }
-
-  get visible() {
-    return !this.el.hidden;
   }
 
   #onClick(event) {
-    const row = event.target.closest('[data-word]');
-    if (row) {
-      this.handlers.onPick(row.dataset.word);
-      return;
-    }
-    const action = event.target.closest('[data-action]');
-    if (!action) return;
-    const { action: name } = action.dataset;
-    if (name === 'add') this.handlers.onAdd();
-    else if (name === 'ignore') this.handlers.onIgnore();
-    else if (name === 'remove') this.handlers.onRemove();
+    // A script on the page must not be able to edit text or the dictionary.
+    if (!event.isTrusted) return;
+    const button = event.target.closest('button');
+    if (button) this.onAction(button.dataset.action, button.dataset.word);
   }
 
   /**
@@ -69,25 +65,18 @@ export class SuggestionCard {
    */
   show({ issue, anchor }) {
     this.issue = issue;
-    const repeated = issue.kind === 'repeated';
-    const LABELS = {
-      repeated: 'Repeated word',
-      unknown: 'Not in dictionary',
-      context: 'Wrong word?',
-      capitalisation: 'Capitalisation',
-      article: 'Article',
-    };
     this.labelEl.textContent = LABELS[issue.kind]
       ?? (issue.auForm ? 'American spelling' : 'Spelling');
     this.wordEl.textContent = issue.word;
     this.wordEl.title = issue.word;
 
     this.rowsEl.textContent = '';
-    const suggestions = (issue.suggestions ?? []).slice(0, 5);
+    const { suggestions } = issue;
     for (const word of suggestions) {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'row';
+      row.dataset.action = 'pick';
       row.dataset.word = word;
 
       const text = document.createElement('span');
@@ -95,7 +84,7 @@ export class SuggestionCard {
       text.textContent = word;
       row.appendChild(text);
 
-      if (!repeated && issue.auForm && word.toLowerCase() === issue.auForm.toLowerCase()) {
+      if (word === issue.auForm) {
         const tag = document.createElement('span');
         tag.className = 'tag';
         tag.textContent = 'AU';
@@ -106,11 +95,9 @@ export class SuggestionCard {
     this.rowsEl.hidden = suggestions.length === 0;
 
     this.actionsEl.textContent = '';
-    if (repeated) {
-      this.actionsEl.append(this.#action('remove', 'Remove word', false), this.#action('ignore', 'Ignore', true));
-    } else {
-      this.actionsEl.append(this.#action('add', 'Add to dictionary', false), this.#action('ignore', 'Ignore', true));
-    }
+    if (issue.kind === 'repeated') this.actionsEl.append(this.#action('remove', 'Remove word', false));
+    if (CAN_ADD.has(issue.kind)) this.actionsEl.append(this.#action('add', 'Add to dictionary', false));
+    this.actionsEl.append(this.#action('ignore', 'Ignore', true));
 
     this.el.hidden = false;
     this.#position(anchor);

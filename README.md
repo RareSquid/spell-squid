@@ -5,8 +5,8 @@ English, and works inside Gmail's compose window — body and subject line —
 without touching Gmail's markup.
 
 **Status, read this first.** The checking engine, the overlay and the Gmail-shaped
-fixture are all verified (69 unit checks, 21 end-to-end checks in Firefox 159,
-`web-ext lint` clean). The extension has **not** been run against a signed-in
+fixture are all verified (77 unit checks, 38 end-to-end checks and an installed
+add-on check in Firefox, `web-ext lint` clean). The extension has **not** been run against a signed-in
 Gmail account yet, and nothing has been published or signed. Gmail is modelled
 by `test/fixtures/gmail-compose.html` from its current compose DOM; the manual
 checklist under [Verification](#verification) is the step that has not been done.
@@ -25,8 +25,8 @@ npm run build          # → dist/
 
 Then in Firefox: `about:debugging` → **This Firefox** → **Load Temporary Add-on…**
 → pick **`dist/manifest.json`** (not the repo root, not `src/`). The card's
-*Location* must read `…/spell-squid/dist/`, and the popup's subtitle must read
-**0.1.1** — if it reads an older version you are looking at a stale load.
+*Location* must read `…/spell-squid/dist/`, and the popup's subtitle must show
+the version in `package.json` — an older one means a stale load.
 Temporary add-ons vanish when Firefox restarts; after every `npm run build`,
 reload the add-on **and** reload the tab.
 
@@ -71,21 +71,27 @@ The toolbar popup, dark-only in the Squid Suite palette:
   `better then` → `better than`, `the affect` → `the effect`, `will loose` →
   `will lose`, and the Australian noun/verb pairs `practice`/`practise` and
   `license`/`licence` — only where the surrounding text makes the intended word
-  unambiguous. Sentence capitalisation (`Hello. world`), the pronoun `i` → `I`,
+  unambiguous. Also `could of` → `could have`, `your a` → `you're a`, `I wont` →
+  `I won't`, `whose been` → `who's been`, `the good advise` → `the good advice`.
+  Sentence capitalisation (`Hello. world`), the pronoun `i` → `I`,
   and article agreement (`a apple` → `an apple`, judged by sound) are checked too.
 - **Suggestions that find the intended word.** A transposition-aware candidate
   generator and weighted ranker replace nspell's blind suggester: `teh → the`,
   `peice → piece`, `basicly → basically`, `maintainance → maintenance`,
   `tounge → tongue`, `yatch → yacht`. Suggestions keep the case you typed
   (`Recieve → Receive`, `COLOR → COLOUR`), and a capitalised typo gets
-  suggestions instead of an empty card.
+  suggestions instead of an empty card. Missing apostrophes (`dont`), words run
+  together (`alot`, `infact`), words spelled by ear (`fone`, `enuff`) and names
+  without their capital (`london`, `austraila`) are recognised as such.
 - **Underlines every word the dictionary does not match**, including names and
   abbreviations it lacks (`Telstra`, `NSW`, `EBITDA`). Nothing is silently
   accepted; where no sensible correction exists the card shows the word as
   *Not in dictionary* with **Add to dictionary** and **Ignore**, and no
   suggestion rows.
-- Click a squiggle for a card with up to five suggestions, **Add to dictionary**
-  and **Ignore**.
+- Click a flagged word and the caret goes where you clicked, as on any other word,
+  while a card with up to five suggestions opens below it. Keep typing, press
+  Escape or click the word again to dismiss it. Double-click and drag still select
+  text and do not open the card.
 - Personal dictionary, master on/off switch and a "Replace Firefox spellcheck"
   switch in the toolbar popup. Everything is stored in `browser.storage.local`.
 - Never inserts elements into the page's editors and never reads or sends your
@@ -110,7 +116,8 @@ self-contained.
 | `npm run build` | bundles `src/` + copies `dict/`, `assets/`, `icons/` into `dist/`, stamping the manifest version from `package.json` |
 | `npm run watch` | same, rebuilding `content.js` on change (inline sourcemaps) |
 | `npm run test:unit` | `node --test test/unit/*.test.mjs` — engine only, no browser, ~0.3 s |
-| `npm run test:e2e` | Playwright Firefox + Gmail fixture, 21 checks, ~90 s |
+| `npm run test:e2e` | builds, then runs `run.mjs` (38 checks against the fixtures) and `addon.mjs` (the built add-on installed in Firefox). Needs `npx playwright install firefox` once |
+| `node test/e2e/run.mjs --shard=1/3` | one third of the checks; start all three side by side to finish in ~10 s. Any other argument filters by test name |
 | `npm test` | unit then e2e |
 | `npm run lint` | `web-ext lint` on `dist/` — currently 0 errors, 0 warnings, 0 notices |
 | `npm run firefox` | builds, then launches Firefox with the add-on preloaded (`web-ext run`, throwaway profile — no Gmail session) |
@@ -133,28 +140,26 @@ the Spell Squid card's **Location** must end in `spell-squid/dist/`. If it says
 `spell-squid/src/`, remove it and load `dist/manifest.json`. Firefox will happily
 list an add-on whose content script does not exist.
 
-**2. Did the content script inject?** In the page's console (`Ctrl+Shift+K`):
+**2. Is it running on this page?** With text in an editor, the page's console
+(`Ctrl+Shift+K`) should find the overlay:
 
 ```js
-document.documentElement.getAttribute('data-spell-squid-run')
+document.querySelector('#spell-squid-host')
 ```
 
-- `null` — never injected. Wrong folder (1), the tab was not reloaded after the
-  add-on was loaded, or Firefox restarted and dropped the temporary add-on.
-- `"1"` — injected. Go to 3.
+`null` means nothing has been flagged yet, or the script never ran: wrong folder
+(1), the site is on Firefox's restricted list, or Firefox restarted and dropped
+the temporary add-on. A failure to start is shown in the toolbar popup as
+`Error: …` in pink, and in the console as `[spell-squid] failed to start:`.
 
-**3. Did it finish starting?** Still in the console:
+**3. Turn on diagnostics.** They are off by default because the page can read them
+too. In `about:debugging`, **Inspect** the add-on and run:
 
 ```js
-document.documentElement.getAttribute('data-spell-squid-ready')
+browser.storage.local.set({ diagnostics: true })
 ```
 
-- `"1"` — watching is live; the extension is running on this page.
-- `null` with `run` = `"1"` — boot threw. Open the toolbar popup: a failed start
-  is written to `lastError` and shown as `Error: …` in pink. The same message is
-  in the console as `[spell-squid] failed to start:`.
-
-**4. Did it find the field?** With `ready` = `"1"`, ask the extension itself:
+**4. Did it find the field?** Now, in the page's console:
 
 ```js
 JSON.parse(document.documentElement.getAttribute('data-spell-squid-stats'))
@@ -163,8 +168,8 @@ JSON.parse(document.documentElement.getAttribute('data-spell-squid-stats'))
 That returns what the last scan/check saw — no user text, only counts and field
 labels:
 
-- `editors: ["ce:Message Body", "field:Subject"]` — the compose body and subject
-  are attached. If your field is missing from that list, the scan skipped it.
+- `editors` — one line each for the compose body (`ce:…Message Body…`) and the
+  subject (`field:…Subject…`) when both are attached. If your field is missing from that list, the scan skipped it.
 - `candidates` — every `[contenteditable]` on the page with
   `attr=… | editable=… | on=…`, i.e. why an element was not attached:
   `attr=false` (not editable), `editable=false` (Firefox says it is not
@@ -184,7 +189,7 @@ with `issues` = 0 means the checker read the text and considered it correct in
 Australian English.
 
 **5. It works elsewhere but not in Gmail.** Reload the Gmail tab after loading
-the add-on — content scripts inject at document load. Then check that the
+the add-on. Then check that the
 compose window is the standard one (a `contenteditable` body); if Gmail ever
 moves compose into an `iframe` or a canvas editor, the scan will not see it and
 that is a known gap in [Known limitations](#known-limitations-and-defects).
@@ -227,12 +232,19 @@ the caret and can duplicate text on send. Instead we measure with
 `Range.getClientRects()` and draw absolutely-positioned squiggle marks in a
 `position: fixed` shadow root at `z-index: 2147483647`. Each mark's box is the
 word's whole line box (a few px of pad on every side) and the wavy 5 px band is
-drawn at the bottom of it by `::after`, so the click target is the word and not
-the strip under it. The only write to the
+drawn at the bottom of it by `::after`.
+
+**Marks never take pointer events.** A click on a flagged word goes to the editor,
+which places the caret natively; a `click` listener on `window` then asks the
+overlay whether a mark lies under that point and opens the card. The shadow root
+is closed and the card ignores synthetic events, so a page script can neither
+read it nor press *Add to dictionary*. The only write to the
 editor is the replacement the user explicitly picks, done with
 `document.execCommand('insertText')` after selecting the word's range — which
-fires `beforeinput`/`input`, so Gmail sees a normal edit. `<input>`/`<textarea>`
-values use `setRangeText` + a synthetic `InputEvent`.
+fires `input`, so Gmail sees a normal edit and Ctrl+Z undoes it. Form fields use
+the same command, with `setRangeText` as the fallback. Before writing, the text
+under the issue is compared with the word on the card, so a stale card never
+overwrites something else.
 
 **Editor discovery cannot rely on `[contenteditable]`.** Gmail's current compose
 body carries no `contenteditable` attribute at all (0 matches on the page while
@@ -242,16 +254,19 @@ sources, in this order: `[contenteditable]` elements (fast path for ordinary
 pages), `input`/`textarea` fields that are visible and not search boxes, and —
 the one that matters for Gmail — **whatever the caret is in**, resolved on
 `focusin` through `event.composedPath()[0]`, then up the ancestor chain, across
-shadow boundaries, with `document.designMode === 'on'` as the last resort. An
+shadow boundaries, with `document.designMode === 'on'` as the last resort. Such an
+editor cannot be found again by selector, so it stays attached after the caret
+leaves, until it is removed or stops being editable. An
 editor found inside an open shadow root gets its own `MutationObserver`, because
-the one on `documentElement` cannot see inside it. If you add a host app, add a
+the one on `document` cannot see inside it. If you add a host app, add a
 fixture for its shape before trusting the scan — `test/fixtures/designmode-editor.html`
 exists because a page can be fully editable with no contenteditable attribute
 anywhere.
 
 The subject line needs a different measurement path (`content/mirror.js`): a
 Range cannot reach inside an `<input>`, so the value is rendered into a hidden,
-identically-styled div, each flagged span is measured there, and the boxes are
+identically-styled div inside our shadow root (where page CSS cannot restyle it
+and page scripts cannot see it), each flagged span is measured there, and the boxes are
 translated back to the field's content box (accounting for `scrollLeft`/`scrollTop`).
 
 Block segmentation matters as much as the overlay: `hello<br>world` must not
@@ -264,14 +279,17 @@ To stop Firefox's own checker double-flagging `colour` with a US dictionary, the
 extension sets `spellcheck="false"` on editors it manages (toggle in the popup)
 and re-asserts it when Gmail sets `spellcheck="true"` back. It records its own
 attribute edit as `data-spell-squid-native="off"` so a site's own
-`spellcheck="false"` is still respected on later scans.
+`spellcheck="false"` is still respected on later scans, and puts the site's value
+back when an editor is released or the extension is turned off.
 
 Robustness rules that are load-bearing — do not relax them:
 
 - Debounce is 240 ms after `input`, 320 ms after DOM mutations (Gmail re-renders
-  constantly), and every re-check is a full re-scan of the editor. 20,000 words
-  re-check in ~3.4 ms with a warm cache, so this is cheaper than tracking dirty
-  ranges and far less fragile.
+  constantly), and every re-check is a full re-scan of the editor. That is cheap
+  because checking is linear in the length of the text: 64,000 words take ~30 ms.
+  `test/unit/precision.test.mjs` fails if a pattern goes quadratic.
+- **The dictionary is parsed on first use**, not at boot: this script runs in every
+  frame of every page, and parsing costs ~50 ms and ~20 MB.
 - On scroll the marks are re-measured, rAF-throttled, because a Gmail thread
   scrolls inside its own container and `position: fixed` marks would otherwise
   stay put.
@@ -294,14 +312,18 @@ Robustness rules that are load-bearing — do not relax them:
 | `src/core/suggest.js` | Candidate generation (one- and two-edit, transposition-aware) and weighted ranking: Damerau-Levenshtein + QWERTY adjacency + letter-multiset bonus + a curated common-word tier. Case preservation. **No DOM** |
 | `src/core/context.js` | High-precision word-choice rules (its/it's, your/you're, there/their, than/then, affect/effect, lose/loose, AU practise/practice + licence/license). Data-driven, **no DOM** |
 | `src/core/grammar.js` | Sentence capitalisation, the pronoun `i`, and article agreement judged by sound (silent h, /juː/, /wʌ/, acronyms). **No DOM** |
-| `src/content/api.js` | `browser`/`chrome` shim, storage defaults, dictionary imports (bundled as text), `lastError` reporting |
+| `src/core/phonetic.js` | Sound-alike keys and the lazy index behind them. **No DOM** |
+| `src/shared/settings.js` | `browser`/`chrome` shim, storage defaults and validation, personal-dictionary writes. Used by the content script and the popup |
+| `src/content/dictionary.js` | Dictionary imports (bundled as text) and the checker built from them |
+| `src/content/fields.js` | Editor discovery: selector, fields, caret, shadow roots, designMode, and what is never read |
+| `src/content/diagnostics.js` | Opt-in page-visible diagnostics |
 | `src/content/segmenter.js` | DOM → blocks + offset→`(node, offset)` mapping; the skip rules live here |
 | `src/content/mirror.js` | Measuring inside `<input>`/`<textarea>`; field-range replacement |
-| `src/content/session.js` | One session per editable region: check, measure, paint, replace, remove, native-checkbox suppression |
+| `src/content/session.js` | One session per editable region: check, measure, paint, replace, remove, native-spellcheck suppression |
 | `src/content/layout.js` | Watches editor geometry (`ResizeObserver` on the editor and its wrappers, plus sampled boxes after focus/attribute/window changes) so marks repaint when the page reflows without a window resize |
-| `src/content/overlay.js` | Shadow host, layer CSS, mark creation, card wiring, Squid Suite tokens |
+| `src/content/overlay.js` | Shadow host, layer CSS, mark creation, hit-testing, card wiring, Squid Suite tokens |
 | `src/content/card.js` | The suggestion card, built with DOM APIs (no `innerHTML`) |
-| `src/content/index.js` | Bootstrap, editor discovery (selector, fields, caret, shadow roots, designMode), event wiring, mutation observers, storage sync, page-visible diagnostics |
+| `src/content/index.js` | Lifecycle, sessions, event wiring, mutation observers, settings sync, the popup's status line |
 | `src/popup/*` | Toolbar popup: two switches, personal dictionary list, status line |
 | `scripts/build.mjs` | esbuild bundle + static copy + manifest version stamp |
 | `scripts/make_icons.py` | Icon generator (Pillow), badge + "A" + pink squiggle |
@@ -310,11 +332,15 @@ Robustness rules that are load-bearing — do not relax them:
 | `test/unit/suggestions.test.mjs` | Suggestion ranking, case preservation, capitalised-typo verdict, lazy search and its budget |
 | `test/unit/context.test.mjs` | Word-choice rules: each fires only in its unambiguous context and stays quiet on correct prose |
 | `test/unit/grammar.test.mjs` | Capitalisation, the pronoun `i`, article agreement and cross-block state |
-| `test/e2e/run.mjs` | 21 DOM checks in Playwright Firefox against `test/fixtures/` |
+| `test/unit/precision.test.mjs` | Correct sentences that must stay unflagged, mistakes that must be caught, and pathological input |
+| `test/e2e/run.mjs` | 38 DOM checks in Playwright Firefox against `test/fixtures/`, with a stubbed `browser` API |
+| `test/e2e/addon.mjs` | Installs `dist/` as a temporary add-on and drives the Gmail fixture: manifest, sandbox, real storage |
 | `test/fixtures/gmail-compose.html` | Gmail-shaped compose: body, subject input, quoted signature, URL/email line |
 | `test/fixtures/gmail-scroll.html` | Long body in its own scroller, for the scroll-repaint check |
 | `test/fixtures/gmail-compose-resize.html` | Compose that grows a Cc/Bcc row when the recipient field is focused, moving the body without resizing the window; each flagged word is its own span so a mark can be compared with the word's box |
 | `test/fixtures/designmode-editor.html` | Editable document with **no** `contenteditable` attribute (designMode), for the caret-based discovery check |
+| `test/fixtures/caret-editor.html` | An editor in a shadow root that only the caret reveals, beside an ordinary field |
+| `test/fixtures/fields.html` | Fields that must and must not be checked, under hostile page CSS |
 | `test/fixtures/context-checks.html` | Compose body exercising word-choice, capitalisation, article and cross-block repeat checks |
 
 ## Data files
@@ -325,7 +351,7 @@ Robustness rules that are load-bearing — do not relax them:
 | `dict/README_en_AU.txt` | The copyright and permission notice that must ship with the above |
 | `dict/supplement.txt` | Extra accepted words (Australian colloquialisms, email/software vocabulary). One word per line, `#` comments |
 | `dict/au-variants.txt` | US→AU pairs, `american australian`, used to lead the suggestion list. A unit test asserts every pair: the AU form is accepted **and** the US form is flagged, so a rotten entry fails the suite |
-| `assets/fonts/DMSans-Regular.ttf`, `-Bold.ttf`, `DMSans-OFL.txt` | Popup and card type. Loaded into the page from the extension URL, which is why `assets/fonts/*.ttf` is in `web_accessible_resources` |
+| `assets/fonts/DMSans-Regular.ttf`, `-Bold.ttf`, `DMSans-OFL.txt` | Popup type. The in-page card uses the system font: loading ours into a page would expose the install's unique `moz-extension://` address to it |
 
 If a word is rejected but correct, prefer `dict/supplement.txt` (data, no code)
 over a special case in `checker.js`.
@@ -363,46 +389,26 @@ over a special case in `checker.js`.
 
 ## Verification
 
-Everything below was re-run at version 0.2.0, on the machine described under
-[Requirements](#requirements); the launch check is from 0.1.0.
-
 ```
-$ npm run test:unit
-ℹ tests 69   ℹ pass 69   ℹ fail 0
-
-$ npm run test:e2e
-all 21 e2e checks passed
-
-$ npm run lint
-Validation Summary: errors 0  notices 0  warnings 0
+$ npm run test:unit      # 77 pass
+$ npm run test:e2e       # 38 e2e checks, then 5 installed-add-on checks
+$ npm run lint           # errors 0  notices 0  warnings 0
 ```
 
-The 0.1.0 launch check:
-
-```
-$ npx web-ext run --source-dir dist --args=-headless
-Installed C:\cyber\spell-squid\dist as a temporary add-on
-```
-
-Speed, measured in Node with the bundled dictionary: 20,000 tokens re-checked in
-3.4 ms (warm) / 5.5 ms (cold), 2 issues found; the unit suite asserts 400
-sentences finish under 400 ms.
-
-The 21 e2e checks are the behaviour that matters, all against
-`test/fixtures/gmail-compose.html` unless named otherwise:
+The e2e names in `run.mjs` say what each check covers. The ones that carry the
+Gmail behaviour, against `test/fixtures/gmail-compose.html` unless named otherwise:
 
 1. dictionary loads in-page and answers `colour` = good, `color` = bad, first
    suggestion `colour`;
 2. exact mark set over the compose body and subject (signature, URL, email and
    the split-across-nodes `colour` all correct);
 3. the editor's `innerHTML` is byte-identical before and after painting, and no
-   `[data-spell-squid]` element exists inside it;
+   element of ours exists inside it;
 4. the subject `<input>` mark sits on the input's own line (mirror measurement);
-5. clicking a squiggle opens the card with `colour` first, an `AU` tag, and the
+5. clicking a flagged word opens the card with `colour` first, an `AU` tag, and the
    two actions;
-6. the whole word is the click target: the mark's box is the word's line box
-   (≥14 px tall where the band is 5 px), and a click up in the letters — not on
-   the band — opens the card;
+6. the whole word is the click target, the caret lands exactly where the click did,
+   typing continues from there, and double-click and drag select text;
 7. picking `colour` rewrites the body, fires an `input` event, and leaves exactly
    one `color` mark (the subject line's);
 8. *Add to dictionary* persists to storage and clears the mark;
@@ -413,7 +419,7 @@ The 21 e2e checks are the behaviour that matters, all against
 13. marks follow the text when a scrolled thread moves;
 14. the `data-spell-squid-stats` attribute names the compose body and subject as
     attached, reports the issue/word counts, and does **not** attach Gmail's
-    hidden `hist_state` input (the support probe);
+    hidden `hist_state` input;
 15. an unmatched name (`Squidleigh`) is underlined and its card reads *Not in
     dictionary* with zero suggestion rows;
 16. an editable document with no `contenteditable` attribute at all (designMode)
@@ -430,7 +436,7 @@ The 21 e2e checks are the behaviour that matters, all against
     agreement (`A apple` → `An`, `An dog` → `A`) and a cross-block repeat
     (`the<br>the`) are all flagged (`context-checks.html`);
 21. the editor's `innerHTML` is byte-identical before and after the context
-    checks paint, with no `[data-spell-squid]` element inside it
+    checks paint, with no element of ours inside it
     (`context-checks.html`).
 
 **The manual Gmail pass that has not been done** — do this before claiming Gmail
@@ -440,8 +446,8 @@ support, and record the result in `CHANGELOG.md`:
    new message.
 2. Type `I recieve the color report.` in the body: expect marks under `recieve`
    and `color`.
-3. Click the `color` mark, pick `colour`: the word changes, the caret stays put,
-   the mark disappears, and Gmail keeps its own formatting/undo working
+3. Click inside `color`: the caret lands where you clicked. Pick `colour`: the word
+   changes, the mark disappears, and Gmail keeps its own formatting/undo working
    (`Ctrl+Z` should undo the replacement).
 4. Put `Quarterly color figures` in the subject: expect a mark there too.
 5. Send the message to yourself and confirm the body arrived as typed — this is
@@ -491,14 +497,13 @@ Ranked by risk. None of these is hidden from the popup or the fixture.
 8. **Marks re-measure on scroll in an rAF**, capped by a 60 ms-ish throttle;
    on a very long document in a slow profile the squiggles can lag a frame behind
    the text. Not measurable as a defect on this machine.
-9. **No context-menu integration** — interaction is click-only, and a click
-   lands on the mark, so clicking a flagged word opens the card instead of
-   placing the caret in that word. Everything else on the line still places the
-   caret normally; the horizontal pad is 2 px so the gaps between words do too.
+9. **No context-menu or keyboard way to open the card** — interaction is
+   click-only.
 10. **Personal dictionary is `storage.local`**: per profile, not synced, and lost
     with the profile.
 11. **Unsigned and unpublished.** `npm run package` produces a zip that Firefox
     will only load via `about:debugging` (temporary) until it is signed by AMO.
+12. **Modal dialogs**: see `TODO.md`.
 
 ## Where to add things
 
@@ -507,16 +512,16 @@ Ranked by risk. None of these is hidden from the popup or the fixture.
 | A word the checker wrongly rejects | `dict/supplement.txt` |
 | A US→AU pair | `dict/au-variants.txt` (+ the validating test is automatic) |
 | A new checking rule or a tokenisation change | `src/core/checker.js` + `test/unit/checker.test.mjs` |
-| A word-choice (confusion) rule | `src/core/context.js` + `test/unit/context.test.mjs` |
+| A word-choice (confusion) rule | `src/core/context.js` + a correct sentence it must not flag in `test/unit/precision.test.mjs` |
 | A capitalisation or article rule / sound exception | `src/core/grammar.js` + `test/unit/grammar.test.mjs` |
 | Suggestion ranking or candidate generation | `src/core/suggest.js` + `test/unit/suggestions.test.mjs` |
 | A region that must not be checked | `src/content/segmenter.js` (`SKIP_TAGS`, `isSkippedElement`) |
 | A new kind of issue | `checker.js` (kind) → `card.js` (label/actions) → `overlay.js` (mark title) → `session.js` (fix) |
 | Card layout, colours, wording | `src/content/card.js` + the CSS string in `src/content/overlay.js` |
-| A new setting | `DEFAULTS` in `src/content/api.js`, controls in `src/popup/`, handling in `index.js` → `onStorageChanged` |
-| Editor detection (a new host shape) | `index.js` → `scan()` / `isCheckableField()` |
+| A new setting | `DEFAULTS` and `normalise()` in `src/shared/settings.js`, controls in `src/popup/`, handling in `index.js` → `applySettings()` |
+| Editor detection (a new host shape) | `src/content/fields.js` |
 | An icon or colour tweak | `scripts/make_icons.py`, then `npm run icons` |
-| Anything packaging- or manifest-related | `src/manifest.json`, `scripts/build.mjs` |
+| Anything packaging- or manifest-related | `src/manifest.base.json`, `scripts/build.mjs` |
 
 ## Roadmap
 
@@ -537,10 +542,11 @@ MIT — see `LICENSE`, copyright "RareSquid and the spell-squid contributors".
 Bundled third-party: the en_AU Hunspell dictionary from the SCOWL word lists via
 LibreOffice dictionaries (BSD-style, Kevin Atkinson, plus public-domain
 contributions — full notice in `dict/README_en_AU.txt`), and DM Sans (SIL Open
-Font License 1.1 — `assets/fonts/DMSans-OFL.txt`). Both notices must ship with the
-packaged extension.
+Font License 1.1 — `assets/fonts/DMSans-OFL.txt`), nspell and is-buffer (MIT). All
+notices ship in the packaged extension.
 
 The extension checklist runs locally and stores only what the popup shows
-(settings, personal words, a one-line "last checked" summary). No text leaves the
+(settings, personal words, a one-line "last checked" summary, which is not written
+from private windows). No text leaves the
 browser; `browser_specific_settings.gecko.data_collection_permissions` declares
 `["none"]` accordingly.

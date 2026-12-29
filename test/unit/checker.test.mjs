@@ -165,8 +165,8 @@ test('checking a long document stays fast enough for live typing', () => {
   assert.ok(elapsed < 400, `400 sentences took ${elapsed.toFixed(0)}ms`);
 });
 
-test('countWords counts only the words it tested', () => {
+test('the word count covers only the words it tested', () => {
   // Sarah and NSW are counted (they are unmatched words, not skips); 3pm is
   // skipped because it carries a digit.
-  assert.equal(checker.countWords('Sarah met NSW at 3pm.'), 4);
+  assert.equal(checker.analyse('Sarah met NSW at 3pm.').words, 4);
 });

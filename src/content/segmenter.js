@@ -11,6 +11,7 @@
 const SKIP_TAGS = new Set([
   'script', 'style', 'noscript', 'template', 'svg', 'canvas', 'video', 'audio',
   'code', 'pre', 'kbd', 'samp', 'var', 'textarea', 'input', 'select', 'option',
+  'img', 'picture', 'iframe', 'object', 'button',
 ]);
 
 // Displays that keep their children in the same line box as their siblings.
@@ -20,12 +21,14 @@ class BlockBuilder {
   constructor() {
     this.blocks = [];
     this.current = null;
+    this.afterGap = false;
   }
 
   text(value, node) {
     if (!value) return;
     if (!this.current) {
-      this.current = { text: '', parts: [] };
+      this.current = { text: '', parts: [], afterGap: this.afterGap };
+      this.afterGap = false;
       this.blocks.push(this.current);
     }
     const start = this.current.text.length;
@@ -36,6 +39,13 @@ class BlockBuilder {
   /** Force the next text node onto a new block: a line break happened. */
   break() {
     this.current = null;
+  }
+
+  /** Something we do not read sits here ("the `code` the"), so the words either
+   * side of it are not neighbours. */
+  gap() {
+    this.break();
+    this.afterGap = true;
   }
 }
 
@@ -55,7 +65,7 @@ function walk(el, builder, styles) {
     }
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
     if (isSkippedElement(child)) {
-      builder.break();
+      builder.gap();
       continue;
     }
     if (child.localName === 'br') {
@@ -81,37 +91,17 @@ function walk(el, builder, styles) {
 
 /**
  * @param {HTMLElement} root contenteditable host
- * @returns {Array<{text: string, parts: Array<{node: Text, start: number, end: number}>}>}
+ * @returns {Array<{text: string, afterGap: boolean, parts: Array<{node: Text, start: number, end: number}>}>}
  */
 export function collectBlocks(root) {
   const builder = new BlockBuilder();
   const styles = new Map();
   walk(root, builder, styles);
-  return builder.blocks.filter((block) => /\S/.test(block.text));
+  return builder.blocks;
 }
 
-/**
- * Map a character offset inside a block back to a DOM position.
- * @returns {{node: Text, offset: number} | null}
- */
-export function positionIn(block, charOffset) {
-  const { parts } = block;
-  if (!parts.length) return null;
-  let lo = 0;
-  let hi = parts.length - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const part = parts[mid];
-    if (charOffset < part.start) hi = mid - 1;
-    else if (charOffset > part.end) lo = mid + 1;
-    else {
-      return { node: part.node, offset: Math.min(charOffset - part.start, part.node.nodeValue.length) };
-    }
-  }
-  return null;
-}
-
-/** One range per text node that the [start, end) span crosses. */
+/** One range per text node that the [start, end) span crosses. A node that has
+ * shrunk since it was read is skipped: a re-check is already on its way. */
 export function rangesFor(block, start, end) {
   const out = [];
   for (const part of block.parts) {
@@ -119,7 +109,7 @@ export function rangesFor(block, start, end) {
     if (part.start >= end) break;
     const from = Math.max(start, part.start) - part.start;
     const to = Math.min(end, part.end) - part.start;
-    if (to <= from) continue;
+    if (to <= from || to > part.node.length) continue;
     const range = document.createRange();
     range.setStart(part.node, from);
     range.setEnd(part.node, to);

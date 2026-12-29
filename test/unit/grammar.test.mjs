@@ -134,15 +134,19 @@ test('article rules do not fire on a masked span or a name', () => {
 test('a block continuing a sentence is not capitalised', () => {
   // A block's first word is not assumed to start a sentence: email lines and
   // list items routinely continue one, and flagging those would be noise.
-  const issues = checker.checkText('world is round.', { previous: { sentenceEnded: true } });
-  assert.deepEqual(issues.filter((i) => i.kind === 'capitalisation'), []);
-  const continuing = checker.checkText('store and bought milk.', { previous: { sentenceEnded: false } });
-  assert.deepEqual(continuing.filter((i) => i.kind === 'capitalisation'), []);
+  assert.deepEqual(ofKind('world is round.', 'capitalisation'), []);
+  assert.deepEqual(ofKind('store and bought milk.', 'capitalisation'), []);
 });
 
 test('a repeated word across a block boundary is reported', () => {
-  const issues = checker.checkText('the cat sat.', { previous: { lastWord: 'the' } });
+  const issues = checker.checkText('the cat sat.', { previousWord: 'the' });
   const repeated = issues.filter((i) => i.kind === 'repeated');
   assert.equal(repeated.length, 1);
   assert.equal(repeated[0].word, 'the');
+});
+
+test('a line ending a sentence does not repeat into the next', () => {
+  assert.equal(checker.analyse('I like this.').trailingWord, null);
+  assert.equal(checker.analyse('I like this ').trailingWord, 'this');
+  assert.deepEqual(checker.checkText('"the" cat', { previousWord: 'the' }), []);
 });
