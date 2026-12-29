@@ -4,10 +4,12 @@ All notable changes to spell-squid. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Nothing here has been tagged, signed or published, so the version headings exist to
-match `package.json` and carry no release date or compare links until they do.
+0.4.0 is the first published release. The versions before it were never tagged or signed, so
+their headings carry no release date or compare links.
 
 ## [Unreleased]
+
+## [0.4.0] — automatic updates, and far more American spellings caught
 
 ### Added
 
