@@ -85,8 +85,8 @@ twice. You can change that in the toolbar popup.
 <summary><b>Why does it need access to every website?</b></summary>
 
 Any page can have a text field, and Firefox has no narrower permission that allows checking as you type.
-Spell Squid only looks at fields you can write in. It skips passwords, search boxes and fields your
-browser fills in for you, such as addresses.
+Spell Squid only looks at fields you can write in. It skips passwords, search boxes and fields that a
+site marks as personal details, such as your name or address.
 
 </details>
 
@@ -143,7 +143,7 @@ Known bugs are in [TODO.md](TODO.md).
 ## Privacy
 
 Spell Squid makes no network requests and collects nothing. Your settings, your personal dictionary and
-a one-line summary of the last check (the site's name, word count and issue count) are kept in Firefox on
+a one-line summary of the last check (the site's name, the time, word count and issue count) are kept in Firefox on
 your computer. The summary isn't saved in private windows. Firefox itself contacts GitHub to look for
 updates.
 
@@ -154,7 +154,7 @@ with the sentence. Issues are public, so leave out anything private.
 
 ## Building from source
 
-You need [Node](https://nodejs.org) 20 or later.
+You need [Node](https://nodejs.org) 22 or later.
 
 ```bash
 npm ci

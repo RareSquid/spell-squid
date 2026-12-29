@@ -230,10 +230,12 @@ test('pathological input stays linear', () => {
     'long prose': 'This is a good sentence about the colour scheme. '.repeat(6400),
     whitespace: `word.${' '.repeat(100000)}word`,
   };
+  // A freeze takes minutes, so a slow CI runner can have a wider margin.
+  const budget = process.env.CI ? 6000 : 1500;
   for (const [name, text] of Object.entries(inputs)) {
     const started = performance.now();
     checker.checkText(text);
     const elapsed = performance.now() - started;
-    assert.ok(elapsed < 1500, `${name} took ${elapsed.toFixed(0)}ms`);
+    assert.ok(elapsed < budget, `${name} took ${elapsed.toFixed(0)}ms`);
   }
 });

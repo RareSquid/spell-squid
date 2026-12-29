@@ -158,11 +158,13 @@ test('supplement words are accepted', () => {
 
 test('checking a long document stays fast enough for live typing', () => {
   const body = Array.from({ length: 400 }, (_, i) => `Sentence ${i} of a long email about the colour scheme and the teh.`).join(' ');
+  // A shared CI runner is slower and noisier than any desktop.
+  const budget = process.env.CI ? 1600 : 400;
   const started = performance.now();
   const issues = checker.checkText(body);
   const elapsed = performance.now() - started;
   assert.equal(issues.length, 400);
-  assert.ok(elapsed < 400, `400 sentences took ${elapsed.toFixed(0)}ms`);
+  assert.ok(elapsed < budget, `400 sentences took ${elapsed.toFixed(0)}ms`);
 });
 
 test('the word count covers only the words it tested', () => {

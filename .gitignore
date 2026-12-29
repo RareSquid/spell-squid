@@ -17,3 +17,10 @@ web-ext-artifacts/
 *.pem
 *.key
 updates.json
+
+# Local tools and leftovers
+.claude/settings.local.json
+graphify-out/
+*.log
+*.bundle
+Thumbs.db
